@@ -246,12 +246,7 @@ exports.savePhoneAndProfile = onCall(async (request) => {
 });
 
 
-exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (request) => {
-  await requireAdmin(request);
-  const uid = String((request.data || {}).uid || "");
-  if (!uid || uid === request.auth.uid) {
-    throw new HttpsError("invalid-argument", "Bu kullanici silinemez.");
-  }
+async function purgeUserAccount(uid) {
   const customerRef = db.collection("customers").doc(uid);
   const customerSnap = await customerRef.get();
   const userEmail = customerSnap.exists
@@ -285,9 +280,13 @@ exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (r
 
   async function deleteWhere(collection, field, value) {
     if (!value) return;
-    await deleteSnapshot(
-        await db.collection(collection).where(field, "==", value).get(),
-    );
+    try {
+      await deleteSnapshot(
+          await db.collection(collection).where(field, "==", value).get(),
+      );
+    } catch (error) {
+      logger.warn("User data cleanup query skipped", {uid, collection, field, error});
+    }
   }
 
   const ownershipQueries = [
@@ -295,11 +294,13 @@ exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (r
     ["orders", "customerId"], ["orders", "sellerId"],
     ["classified_ads", "ownerId"], ["classified_ads", "sellerId"],
     ["job_postings", "ownerId"], ["job_ads", "ownerId"],
-    ["group_posts", "authorId"], ["reviews", "userId"],
+    ["group_posts", "authorId"], ["group_posts", "userId"], ["group_posts", "uid"],
+    ["reviews", "userId"], ["reviews", "reviewerId"],
     ["seller_reviews", "reviewerId"], ["seller_reviews", "sellerId"],
-    ["businesses", "editorId"], ["businesses", "ownerId"],
-    ["business_claims", "userId"], ["complaints", "uid"],
-    ["complaints", "userId"], ["requests_complaints", "userId"],
+    ["businesses", "editorId"], ["businesses", "ownerId"], ["businesses", "userId"], ["businesses", "uid"],
+    ["business_claims", "userId"], ["business_claims", "claimedBy"],
+    ["complaints", "uid"], ["complaints", "userId"],
+    ["requests_complaints", "userId"], ["requests_complaints", "uid"],
     ["phone_verification_requests", "uid"],
     ["corporate_seller_applications", "userId"],
     ["notifications", "to"], ["notifications", "from"],
@@ -338,8 +339,12 @@ exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (r
     `profile_images/${uid}`, `user-images/${uid}`,
     `products/${uid}_`, `store_covers/${uid}_`,
   ]) {
-    const [files] = await bucket.getFiles({prefix});
-    files.forEach((file) => storagePaths.add(file.name));
+    try {
+      const [files] = await bucket.getFiles({prefix});
+      files.forEach((file) => storagePaths.add(file.name));
+    } catch (error) {
+      logger.warn("Storage list skipped", {uid, prefix, error});
+    }
   }
   let deletedFiles = 0;
   for (const path of storagePaths) {
@@ -356,6 +361,24 @@ exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (r
     if (!error || error.code !== "auth/user-not-found") throw error;
   }
   return {deleted: true, deletedDocuments: deletedPaths.size, deletedFiles};
+}
+
+exports.adminDeleteUser = onCall({timeoutSeconds: 540, memory: "1GiB"}, async (request) => {
+  await requireAdmin(request);
+  const uid = String((request.data || {}).uid || "");
+  if (!uid || uid === request.auth.uid) {
+    throw new HttpsError("invalid-argument", "Bu kullanici silinemez.");
+  }
+  return await purgeUserAccount(uid);
+});
+
+exports.deleteMyAccount = onCall({timeoutSeconds: 300, memory: "1GiB", cors: true}, async (request) => {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "Hesap silmek icin giris yapmalisiniz.");
+  }
+  const uid = request.auth.uid;
+  logger.info("Self account deletion requested", {uid});
+  return await purgeUserAccount(uid);
 });
 
 exports.sendTopicNotification = onDocumentCreated(

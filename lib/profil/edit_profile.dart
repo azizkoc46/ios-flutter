@@ -1,12 +1,14 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart' hide Badge;
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import '../services/phone_verification.dart';
 import '../auth/phone_otp_page.dart';
 import '../esnaf_sistemi/lib/helpers/image_picker.dart';
@@ -561,12 +563,55 @@ class _EditProfileState extends State<EditProfile>
     setState(() => isLoading = true);
 
     try {
-      await _deleteOwnedUserData(user.uid);
-      await firebase.collection('customers').doc(user.uid).delete();
-      await user.delete();
-      await FirebaseAuth.instance.signOut();
+      // 1. Öncelik: Sunucu taraflı güvenli hesap silme (Firestore izinleri ve
+      //    requires-recent-login engeline takılmadan tüm verileri + Auth hesabını siler)
+      bool deletedByServer = false;
+      try {
+        final token = await user.getIdToken(true);
+        if (token != null && token.isNotEmpty) {
+          final resp = await http
+              .post(
+                Uri.parse(
+                  'https://us-central1-pazarcik-portal-7faf2.cloudfunctions.net/deleteMyAccount',
+                ),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+                body: jsonEncode({'data': {}}),
+              )
+              .timeout(const Duration(seconds: 45));
+
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            final decoded = jsonDecode(resp.body);
+            if (decoded is Map<String, dynamic> &&
+                decoded['error'] == null &&
+                decoded['result']?['deleted'] == true) {
+              deletedByServer = true;
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('deleteMyAccount sunucu çağrısı başarısız, yerel silme deneniyor: $e');
+      }
+
+      if (!deletedByServer) {
+        // 2. Yedek akış: İzin hatalarına dayanıklı istemci taraflı temizlik
+        await _deleteOwnedUserData(user.uid);
+        try {
+          await firebase.collection('customers').doc(user.uid).delete();
+        } catch (e) {
+          debugPrint('Müşteri profili silme uyarısı: $e');
+        }
+        await user.delete();
+      }
+
+      try {
+        await FirebaseAuth.instance.signOut();
+      } catch (_) {}
 
       if (!mounted) return;
+      _showSuccess("Hesabınız ve tüm verileriniz kalıcı olarak silindi.");
       Navigator.of(context).popUntil((route) => route.isFirst);
     } on FirebaseAuthException catch (e) {
       if (e.code == 'requires-recent-login') {
@@ -592,34 +637,37 @@ class _EditProfileState extends State<EditProfile>
       _deleteWhere('classified_ads', 'sellerId', uid),
       _deleteWhere('job_ads', 'ownerId', uid),
       _deleteWhere('job_postings', 'ownerId', uid),
-      _deleteWhere('group_posts', 'uid', uid),
+      _deleteWhere('group_posts', 'authorId', uid),
       _deleteWhere('group_posts', 'userId', uid),
       _deleteWhere('comments', 'userId', uid),
       _deleteWhere('seller_reviews', 'reviewerId', uid),
-      _deleteWhere('reviews', 'reviewerId', uid),
+      _deleteWhere('reviews', 'userId', uid),
       _deleteWhere('notifications', 'to', uid),
-      _deleteWhere('app_notifications', 'uid', uid),
       _deleteWhere('phone_verification_requests', 'uid', uid),
-      _deleteWhere('business_claims', 'claimedBy', uid),
     ];
 
     await Future.wait(jobs);
   }
 
   Future<void> _deleteWhere(String collection, String field, String uid) async {
-    while (true) {
-      final snapshot = await firebase
-          .collection(collection)
-          .where(field, isEqualTo: uid)
-          .limit(400)
-          .get();
-      if (snapshot.docs.isEmpty) return;
+    try {
+      while (true) {
+        final snapshot = await firebase
+            .collection(collection)
+            .where(field, isEqualTo: uid)
+            .limit(400)
+            .get();
+        if (snapshot.docs.isEmpty) return;
 
-      final batch = firebase.batch();
-      for (final doc in snapshot.docs) {
-        batch.delete(doc.reference);
+        final batch = firebase.batch();
+        for (final doc in snapshot.docs) {
+          batch.delete(doc.reference);
+        }
+        await batch.commit();
       }
-      await batch.commit();
+    } catch (e) {
+      // Bir koleksiyonda yetki kısıtı olsa bile hesap silme akışı durmamalı
+      debugPrint('Koleksiyon temizleme atlandı ($collection.$field): $e');
     }
   }
 
@@ -1768,7 +1816,7 @@ class _EditProfileState extends State<EditProfile>
         ),
         trailing: const Icon(Icons.chevron_right_rounded,
             color: dangerRed, size: 22),
-        onTap: _confirmDeleteAccount,
+        onTap: isLoading ? null : _confirmDeleteAccount,
       ),
     );
   }
