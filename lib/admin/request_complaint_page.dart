@@ -27,6 +27,7 @@ class _RequestComplaintPageState extends State<RequestComplaintPage> {
     'Talep',
     'Öneri',
     'Teknik Sorun',
+    'Hesap Silme Talebi',
     'Diğer',
   ];
 
@@ -43,26 +44,80 @@ class _RequestComplaintPageState extends State<RequestComplaintPage> {
     setState(() => _isLoading = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid ?? 'anonymous';
+      final user = FirebaseAuth.instance.currentUser;
+      final uid = user?.uid ?? 'anonymous';
+      String userName = user?.displayName?.trim() ?? '';
+      String email = user?.email?.trim() ?? '';
+      String userPhone = user?.phoneNumber?.trim() ?? '';
+
+      if (user != null) {
+        try {
+          final userDoc = await FirebaseFirestore.instance
+              .collection('customers')
+              .doc(user.uid)
+              .get();
+          final uData = userDoc.data();
+          if (uData != null) {
+            if (userName.isEmpty) {
+              userName = (uData['fullname'] ??
+                      uData['fullName'] ??
+                      uData['name'] ??
+                      '')
+                  .toString()
+                  .trim();
+            }
+            if (email.isEmpty) {
+              email = (uData['email'] ?? '').toString().trim();
+            }
+            if (userPhone.isEmpty) {
+              userPhone =
+                  (uData['phone'] ?? uData['phoneNumber'] ?? '').toString().trim();
+            }
+          }
+        } catch (_) {}
+      }
+
+      final subject = _subjectController.text.trim();
+      final message = _messageController.text.trim();
 
       final docRef =
           await FirebaseFirestore.instance.collection('complaints').add({
         'uid': uid,
-        'subject': _subjectController.text.trim(),
-        'message': _messageController.text.trim(),
+        'userId': uid,
+        'userName': userName.isNotEmpty ? userName : 'Kayıtlı Kullanıcı',
+        'email': email,
+        'userPhone': userPhone,
+        'subject': subject,
+        'message': message,
         'category': _category,
         'status': 'pending',
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // ── Admin'e bildirim gönder ────────────────────────────────────────────
+      // ── Yönetici panelindeki zil bildirim listesine yaz ────────────────────
+      try {
+        await FirebaseFirestore.instance
+            .collection('admin_notifications_log')
+            .add({
+          'title':
+              '${AdminNotifType.emoji(AdminNotifType.complaint)} Yeni $_category: $subject',
+          'body':
+              '${userName.isNotEmpty ? "$userName • " : ""}${message.length > 120 ? "${message.substring(0, 120)}..." : message}',
+          'type': AdminNotifType.complaint,
+          'docId': docRef.id,
+          'seen': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+
+      // ── Admin'e push bildirim gönder ───────────────────────────────────────
       await AdminNotificationService.instance.notifyAdmin(
         title:
             '${AdminNotifType.emoji(AdminNotifType.complaint)} Yeni $_category',
-        body: _subjectController.text.trim(),
+        body: subject,
         type: AdminNotifType.complaint,
         docId: docRef.id,
-        extra: {'category': _category},
+        extra: {'category': _category, 'uid': uid},
       );
       // ──────────────────────────────────────────────────────────────────────
 

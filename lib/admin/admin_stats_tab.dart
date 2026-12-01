@@ -390,40 +390,67 @@ class AdminStatsTab extends StatelessWidget {
 }
 
 class _AlertsRow extends StatelessWidget {
+  bool _isPending(Map<String, dynamic> d) {
+    final st = (d['status'] ?? 'pending').toString().toLowerCase().trim();
+    final hasReply = (d['adminReply'] ?? '').toString().trim().isNotEmpty;
+    return !hasReply &&
+        st != 'resolved' &&
+        st != 'answered' &&
+        st != 'closed' &&
+        st != 'completed' &&
+        st != 'çözüldü';
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('complaints')
-          .where('status', isEqualTo: 'pending')
-          .snapshots(),
+      stream: FirebaseFirestore.instance.collection('complaints').snapshots(),
       builder: (context, compSnap) {
-        final compPending = compSnap.data?.docs.length ?? 0;
-        if (compPending == 0) {
-          return Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.green.withOpacity(0.08),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.green.withOpacity(0.2)),
-            ),
-            child: const Row(children: [
-              Icon(CupertinoIcons.checkmark_circle_fill,
-                  color: Colors.green, size: 18),
-              SizedBox(width: 10),
-              Text('Bekleyen kritik şikayet yok 🎉',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w700, color: Colors.green)),
-            ]),
-          );
-        }
-        return Column(children: [
-          _AlertCard(
-            icon: CupertinoIcons.exclamationmark_bubble_fill,
-            color: Colors.red,
-            text: '$compPending bekleyen şikayet / talep',
-          ),
-        ]);
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('requests_complaints')
+              .snapshots(),
+          builder: (context, legacySnap) {
+            final c1 = (compSnap.data?.docs ?? [])
+                .where((d) => _isPending(d.data() as Map<String, dynamic>))
+                .length;
+            final c2 = (legacySnap.data?.docs ?? [])
+                .where((d) => _isPending(d.data() as Map<String, dynamic>))
+                .length;
+            final compPending = c1 + c2;
+
+            if (compPending == 0) {
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.green.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.green.withOpacity(0.2)),
+                ),
+                child: const Row(children: [
+                  Icon(CupertinoIcons.checkmark_circle_fill,
+                      color: Colors.green, size: 18),
+                  SizedBox(width: 10),
+                  Text('Bekleyen kritik şikayet yok 🎉',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: Colors.green)),
+                ]),
+              );
+            }
+            return Column(children: [
+              _AlertCard(
+                icon: CupertinoIcons.exclamationmark_bubble_fill,
+                color: Colors.red,
+                text: '$compPending bekleyen şikayet / talep (Görmek için tıklayın)',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const SikayetYonetimPage()),
+                ),
+              ),
+            ]);
+          },
+        );
       },
     );
   }
@@ -433,24 +460,38 @@ class _AlertCard extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String text;
+  final VoidCallback? onTap;
 
-  const _AlertCard(
-      {required this.icon, required this.color, required this.text});
+  const _AlertCard({
+    required this.icon,
+    required this.color,
+    required this.text,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(0.2)),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withOpacity(0.2)),
+        ),
+        child: Row(children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(text,
+                style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+          ),
+          if (onTap != null)
+            Icon(CupertinoIcons.chevron_right, color: color, size: 16),
+        ]),
       ),
-      child: Row(children: [
-        Icon(icon, color: color, size: 18),
-        const SizedBox(width: 10),
-        Text(text, style: TextStyle(fontWeight: FontWeight.w700, color: color)),
-      ]),
     );
   }
 }

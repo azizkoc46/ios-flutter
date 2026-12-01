@@ -25,6 +25,7 @@ import 'admin_taxi_tab.dart';
 import 'admin_roadside_tab.dart';
 import 'admin_muhtarlik_tab.dart';
 import 'admin_ad_management_tab.dart';
+import 'sikayet.dart';
 import 'package:pazarcik_portal/business/business_add_page.dart';
 import 'admin_notification_service.dart';
 
@@ -45,7 +46,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 21, vsync: this);
+    _tabController = TabController(length: 22, vsync: this);
     _checkAdminAccess();
   }
 
@@ -254,6 +255,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                   Tab(text: "Özet"),
                   Tab(text: "Bekleyenler"),
                   Tab(text: "Tel. Doğrulama"),
+                  Tab(text: "Şikayet & Talepler"),
                   Tab(text: "Aktivite"),
                   Tab(text: "Kullanıcılar"),
                   Tab(text: "Restoranlar"),
@@ -283,6 +285,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
             AdminStatsTab(),
             AdminPendingCenterTab(),
             AdminPhoneVerificationTab(),
+            SikayetYonetimPage(embedded: true),
             AdminActivityFeedTab(),
             AdminUsersTab(),
             AdminRestaurantsTab(),
@@ -373,6 +376,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
         onGoToPhoneVerification: () {
           Navigator.pop(ctx);
           _tabController.animateTo(2); // Tel. Doğrulama sekmesi
+        },
+        onGoToComplaints: () {
+          Navigator.pop(ctx);
+          _tabController.animateTo(3); // Şikayet & Talepler sekmesi
         },
       ),
     );
@@ -497,9 +504,11 @@ class _BadgeIcon extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 class _AdminNotificationsSheet extends StatelessWidget {
   final VoidCallback onGoToPhoneVerification;
+  final VoidCallback onGoToComplaints;
 
   const _AdminNotificationsSheet({
     required this.onGoToPhoneVerification,
+    required this.onGoToComplaints,
   });
 
   Future<void> _markAllAsRead(List<QueryDocumentSnapshot> docs) async {
@@ -671,6 +680,10 @@ class _AdminNotificationsSheet extends StatelessWidget {
                     final isPhoneReq = type == 'phone_verification_request' ||
                         title.contains('Tel Doğrulama') ||
                         title.contains('SMS Doğrulama');
+                    final isComplaint = type == 'complaint' ||
+                        title.contains('Şikayet') ||
+                        title.contains('Talep') ||
+                        title.contains('Hesap Silme');
 
                     final ts = data['createdAt'] ?? data['timestamp'];
                     DateTime? dt;
@@ -688,6 +701,8 @@ class _AdminNotificationsSheet extends StatelessWidget {
                         }
                         if (isPhoneReq) {
                           onGoToPhoneVerification();
+                        } else if (isComplaint) {
+                          onGoToComplaints();
                         }
                       },
                       child: Container(
@@ -756,14 +771,18 @@ class _AdminNotificationsSheet extends StatelessWidget {
                                 ),
                               ),
                             ],
-                            if (isPhoneReq) ...[
+                            if (isPhoneReq || isComplaint) ...[
                               const SizedBox(height: 8),
                               Align(
                                 alignment: Alignment.centerRight,
                                 child: TextButton.icon(
                                   onPressed: () async {
                                     await doc.reference.update({'seen': true});
-                                    onGoToPhoneVerification();
+                                    if (isPhoneReq) {
+                                      onGoToPhoneVerification();
+                                    } else {
+                                      onGoToComplaints();
+                                    }
                                   },
                                   style: TextButton.styleFrom(
                                     backgroundColor: const Color(0xFF6366F1),
@@ -777,10 +796,17 @@ class _AdminNotificationsSheet extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                   ),
-                                  icon: const Icon(CupertinoIcons.phone_fill,
+                                  icon: Icon(
+                                      isPhoneReq
+                                          ? CupertinoIcons.phone_fill
+                                          : CupertinoIcons
+                                              .exclamationmark_bubble_fill,
                                       size: 13),
-                                  label: const Text('Talebi İncele & Onayla',
-                                      style: TextStyle(
+                                  label: Text(
+                                      isPhoneReq
+                                          ? 'Talebi İncele & Onayla'
+                                          : 'Şikayet / Talebi Aç',
+                                      style: const TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w800)),
                                 ),
