@@ -1663,3 +1663,78 @@ exports.syncCourierAuthorization = onDocumentWritten(
       if (mSnap.exists) await marketRef.set(payload, {merge: true});
     },
 );
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 🛒 MARKET SİLME / DURAKLATMA / KAPATMA → ÜRÜNLERE OTOMATİK YANSITMA
+// Market silindiğinde tüm `market_products` kayıtları temizlenir; duraklatıldığında
+// veya kapandığında tüm ürünlerin `marketActive` / `marketOpen` bayrakları güncellenir.
+// ═════════════════════════════════════════════════════════════════════════════
+exports.syncMarketLifecycleToProducts = onDocumentWritten(
+    "markets/{marketId}",
+    async (event) => {
+      const marketId = event.params.marketId;
+      const before = event.data && event.data.before && event.data.before.exists
+        ? event.data.before.data()
+        : null;
+      const after = event.data && event.data.after && event.data.after.exists
+        ? event.data.after.data()
+        : null;
+
+      // 1) MARKET SİLİNDİ → TÜM ÜRÜNLERİNİ TAMAMEN SİL
+      if (!after) {
+        const ownerId = before && before.ownerId ? String(before.ownerId) : "";
+        const docMap = new Map();
+        const q1 = await db.collection("market_products")
+            .where("marketId", "==", marketId).get();
+        for (const d of q1.docs) docMap.set(d.id, d.ref);
+        if (ownerId && ownerId !== marketId) {
+          const q2 = await db.collection("market_products")
+              .where("ownerId", "==", ownerId).get();
+          for (const d of q2.docs) docMap.set(d.id, d.ref);
+        }
+        const refs = Array.from(docMap.values());
+        for (let i = 0; i < refs.length; i += 400) {
+          const batch = db.batch();
+          for (const ref of refs.slice(i, i + 400)) batch.delete(ref);
+          await batch.commit();
+        }
+        logger.info("Deleted orphaned market products after market removal", {
+          marketId,
+          deletedProducts: refs.length,
+        });
+        return;
+      }
+
+      // 2) MARKET DURUMU / AÇIK-KAPALI DEĞİŞTİ → ÜRÜNLERİ GÜNCELLE
+      const prevActive = before
+        ? (before.status === "active" && before.isApproved !== false)
+        : null;
+      const nextActive = after.status === "active" && after.isApproved !== false;
+      const prevOpen = before ? before.isOpen !== false : null;
+      const nextOpen = after.isOpen !== false;
+
+      if (prevActive === nextActive && prevOpen === nextOpen) return;
+
+      const snap = await db.collection("market_products")
+          .where("marketId", "==", marketId).get();
+      if (snap.empty) return;
+
+      const docs = snap.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = db.batch();
+        for (const doc of docs.slice(i, i + 400)) {
+          batch.update(doc.ref, {
+            marketActive: nextActive,
+            marketOpen: nextOpen,
+          });
+        }
+        await batch.commit();
+      }
+      logger.info("Synced market lifecycle state to products", {
+        marketId,
+        nextActive,
+        nextOpen,
+        productCount: docs.length,
+      });
+    },
+);

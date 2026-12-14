@@ -41,6 +41,11 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
   String _search = '';
   final TextEditingController _searchCtrl = TextEditingController();
 
+  MarketStore? _liveStore;
+  MarketStore get _currentStore => _liveStore ?? widget.store;
+  bool get _isStoreOpenAndActive =>
+      _currentStore.isOpen && _currentStore.status == 'active';
+
   @override
   void initState() {
     super.initState();
@@ -55,24 +60,25 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
 
   void _addProduct(MarketProduct p) {
     final cart = context.read<MarketCartProvider>();
-    if (!widget.store.isOpen) {
+    if (!_isStoreOpenAndActive) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Bu market şu an kapalıdır.'),
-          backgroundColor: Colors.orange,
+          content: Text(
+              '🔒 Bu market şu an kapalı veya duraklatılmıştır. Sipariş alınamıyor.'),
+          backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
 
-    if (cart.isDifferentStore(widget.store.id)) {
+    if (cart.isDifferentStore(_currentStore.id)) {
       showCupertinoDialog(
         context: context,
         builder: (ctx) => CupertinoAlertDialog(
           title: const Text('Sepeti Sıfırla?'),
           content: Text(
-              'Sepetinizde "${cart.activeStore?.name}" marketinden ürünler var. "${widget.store.name}" marketinden devam etmek için sepet temizlensin mi?'),
+              'Sepetinizde "${cart.activeStore?.name}" marketinden ürünler var. "${_currentStore.name}" marketinden devam etmek için sepet temizlensin mi?'),
           actions: [
             CupertinoDialogAction(
               child: const Text('Vazgeç'),
@@ -83,7 +89,7 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
               child: const Text('Temizle ve Ekle'),
               onPressed: () {
                 Navigator.pop(ctx);
-                cart.addProduct(widget.store, p);
+                cart.addProduct(_currentStore, p);
               },
             ),
           ],
@@ -92,7 +98,7 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
       return;
     }
 
-    final ok = cart.addProduct(widget.store, p);
+    final ok = cart.addProduct(_currentStore, p);
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -367,7 +373,34 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
         ? null
         : findMarketCategory(_selectedCategoryId);
 
-    return Scaffold(
+    return StreamBuilder<DocumentSnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('markets')
+          .doc(widget.store.id)
+          .snapshots(),
+      builder: (context, storeSnap) {
+        if (storeSnap.hasData) {
+          if (storeSnap.data!.exists) {
+            _liveStore = MarketStore.fromDoc(storeSnap.data!);
+          } else {
+            return Scaffold(
+              appBar: AppBar(title: Text(widget.store.name)),
+              body: const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Bu market artık aktif değil veya kaldırılmıştır.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+        final isOpenNow = _isStoreOpenAndActive;
+
+        return Scaffold(
       backgroundColor:
           isDark ? const Color(0xFF0B0F19) : const Color(0xFFF5F6FA),
       body: StreamBuilder<QuerySnapshot>(
@@ -412,10 +445,38 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
               children: [
                 // ── Üst Bar ──
                 Container(
-                  color: _brandPurple,
+                  color: isOpenNow ? _brandPurple : const Color(0xFF475569),
                   padding: const EdgeInsets.fromLTRB(8, 8, 12, 12),
                   child: Column(
                     children: [
+                      if (!isOpenNow)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDC2626),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(CupertinoIcons.lock_fill,
+                                  color: Colors.white, size: 15),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'MARKET ŞU AN KAPALI • Ürünleri inceleyebilirsiniz ancak sipariş alınmamaktadır.',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       Row(
                         children: [
                           IconButton(
@@ -664,7 +725,8 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
       ),
 
       // ── Yapışkan Alt Sepet & Ücretsiz Teslimat Barı ──
-      bottomNavigationBar: !cart.isEmpty && cart.activeStore?.id == widget.store.id
+      bottomNavigationBar:
+          !cart.isEmpty && isOpenNow && cart.activeStore?.id == widget.store.id
           ? Container(
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF141923) : Colors.white,
@@ -758,6 +820,8 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
               ),
             )
           : null,
+        );
+      },
     );
   }
 

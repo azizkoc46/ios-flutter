@@ -40,7 +40,8 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
   final _nameCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
 
-  String _selectedNeighborhood = 'Ahmet Bozdağ Mahallesi';
+  String _selectedNeighborhood = '';
+  String? _unsupportedSavedNeighborhood;
   String _paymentMethod = 'Kapıda Nakit';
   bool _submitting = false;
   bool _checkingPhone = true;
@@ -66,7 +67,11 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
       cart.subtotal + _effectiveDeliveryFee(store, cart.subtotal);
 
   Future<void> _pickNeighborhoodSheet(MarketStore store) async {
-    final list = store.activeNeighborhoodNames;
+    final servedSet = store.activeNeighborhoodNames.toSet();
+    final servedList = List<String>.from(store.activeNeighborhoodNames);
+    final unservedList = pazarcikDeliveryNeighborhoods
+        .where((m) => !servedSet.contains(m))
+        .toList();
     String q = '';
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -75,11 +80,14 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setMState) {
-          final filtered = list
+          final fServed = servedList
+              .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+              .toList();
+          final fUnserved = unservedList
               .where((m) => q.isEmpty || m.toLowerCase().contains(q))
               .toList();
           return Container(
-            height: MediaQuery.of(ctx).size.height * 0.82,
+            height: MediaQuery.of(ctx).size.height * 0.84,
             decoration: const BoxDecoration(
               color: Color(0xFFF2F2F7),
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -121,43 +129,120 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                   ),
                 ),
                 Expanded(
-                  child: ListView.builder(
+                  child: ListView(
                     padding: const EdgeInsets.all(14),
-                    itemCount: filtered.length,
-                    itemBuilder: (_, i) {
-                      final n = filtered[i];
-                      final z = store.findZoneRule(n);
-                      final isSel = _selectedNeighborhood == n;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
+                    children: [
+                      if (fServed.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            '✅ HİZMET VERİLEN MAHALLELER (${fServed.length})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
                         ),
-                        child: ListTile(
-                          title: Text(n,
-                              style: GoogleFonts.inter(
-                                  fontWeight:
-                                      isSel ? FontWeight.w900 : FontWeight.w700,
-                                  fontSize: 14)),
-                          subtitle: z != null
-                              ? Text(
-                                  'Min ₺${z.minOrder.toInt()} • Kurye ${z.deliveryFee <= 0 ? "Ücretsiz" : "₺${z.deliveryFee.toInt()}"} • ~${z.estimatedMinutes} dk',
-                                  style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Color(0xFF007AFF),
+                        ...fServed.map((n) {
+                          final z = store.findZoneRule(n);
+                          final isSel = _selectedNeighborhood == n;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: ListTile(
+                              title: Text(n,
+                                  style: GoogleFonts.inter(
+                                      fontWeight: isSel
+                                          ? FontWeight.w900
+                                          : FontWeight.w700,
+                                      fontSize: 14)),
+                              subtitle: z != null
+                                  ? Text(
+                                      'Min ₺${z.minOrder.toInt()} • Kurye ${z.deliveryFee <= 0 ? "Ücretsiz" : "₺${z.deliveryFee.toInt()}"} • ~${z.estimatedMinutes} dk',
+                                      style: const TextStyle(
+                                          fontSize: 11.5,
+                                          color: Color(0xFF007AFF),
+                                          fontWeight: FontWeight.w600),
+                                    )
+                                  : null,
+                              trailing: isSel
+                                  ? const Icon(
+                                      CupertinoIcons.check_mark_circled_solid,
+                                      color: _brandPurple)
+                                  : null,
+                              onTap: () => Navigator.pop(ctx, n),
+                            ),
+                          );
+                        }),
+                      ],
+                      if (fUnserved.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(
+                              left: 4, top: 10, bottom: 8),
+                          child: Text(
+                            '🚫 HİZMET VERİLMEYEN MAHALLELER (${fUnserved.length})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFFDC2626),
+                            ),
+                          ),
+                        ),
+                        ...fUnserved.map((n) {
+                          return Opacity(
+                            opacity: 0.62,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade100,
+                                borderRadius: BorderRadius.circular(16),
+                                border:
+                                    Border.all(color: Colors.grey.shade300),
+                              ),
+                              child: ListTile(
+                                title: Text(n,
+                                    style: GoogleFonts.inter(
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.black54,
+                                        fontSize: 13.5)),
+                                subtitle: const Text(
+                                  'Bu market bu mahalleye teslimat yapmamaktadır',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFFDC2626),
                                       fontWeight: FontWeight.w600),
-                                )
-                              : null,
-                          trailing: isSel
-                              ? const Icon(
-                                  CupertinoIcons.check_mark_circled_solid,
-                                  color: _brandPurple)
-                              : null,
-                          onTap: () => Navigator.pop(ctx, n),
-                        ),
-                      );
-                    },
+                                ),
+                                trailing: const Icon(
+                                    CupertinoIcons.nosign,
+                                    color: Color(0xFFDC2626),
+                                    size: 18),
+                                onTap: () {
+                                  showCupertinoDialog(
+                                    context: ctx,
+                                    builder: (dCtx) => CupertinoAlertDialog(
+                                      title:
+                                          const Text('Teslimat Bölgesi Dışında'),
+                                      content: Text(
+                                          '"${store.name}" seçtiğiniz "$n" mahallesine şu anda hizmet vermemektedir. Lütfen yukarıdaki hizmet verilen mahallelerden birini seçin.'),
+                                      actions: [
+                                        CupertinoDialogAction(
+                                          child: const Text('Anladım'),
+                                          onPressed: () => Navigator.pop(dCtx),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -167,7 +252,10 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
       ),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedNeighborhood = picked);
+      setState(() {
+        _selectedNeighborhood = picked;
+        _unsupportedSavedNeighborhood = null;
+      });
     }
   }
 
@@ -209,9 +297,19 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         }
         final savedAddr = (d['address'] ?? d['openAddress'] ?? '').toString();
         if (savedAddr.isNotEmpty) _addressCtrl.text = savedAddr;
-        final savedHood = (d['neighborhood'] ?? '').toString();
-        if (pazarcikDeliveryNeighborhoods.contains(savedHood)) {
-          _selectedNeighborhood = savedHood;
+        final savedHood = (d['neighborhood'] ?? '').toString().trim();
+        final activeStore = context.read<MarketCartProvider>().activeStore;
+        final servedHoods =
+            activeStore?.activeNeighborhoodNames ?? pazarcikDeliveryNeighborhoods;
+        if (savedHood.isNotEmpty) {
+          if (servedHoods.contains(savedHood)) {
+            _selectedNeighborhood = savedHood;
+            _unsupportedSavedNeighborhood = null;
+          } else {
+            _unsupportedSavedNeighborhood = savedHood;
+          }
+        } else if (_selectedNeighborhood.isEmpty && servedHoods.isNotEmpty) {
+          _selectedNeighborhood = servedHoods.first;
         }
       });
     } catch (_) {
@@ -279,6 +377,20 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     final effectiveMin = _effectiveMinOrder(store);
     final effectiveFee = _effectiveDeliveryFee(store, cart.subtotal);
     final effectiveGrandTotal = cart.subtotal + effectiveFee;
+
+    // 0) MAHALLE HİZMET BÖLGESİ KORUMASI
+    if (_selectedNeighborhood.isEmpty ||
+        !store.activeNeighborhoodNames.contains(_selectedNeighborhood)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              '🚫 "${store.name}" seçtiğiniz mahalleye hizmet vermemektedir. Lütfen hizmet verilen bir mahalle seçin.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
 
     if (cart.subtotal < effectiveMin) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -404,18 +516,21 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         ...acceptance.toOrderFields(),
       };
 
-      // Mağaza anlık açık/kapalı kontrolü (satıcı son anda kapattıysa sipariş alınmasın)
+      // Mağaza anlık açık/kapalı ve aktif/duraklatılmış kontrolü
       try {
         final liveStoreDoc = await FirebaseFirestore.instance
             .collection('markets')
             .doc(store.id)
             .get();
-        if (liveStoreDoc.exists && liveStoreDoc.data()?['isOpen'] == false) {
+        if (!liveStoreDoc.exists ||
+            liveStoreDoc.data()?['status'] != 'active' ||
+            liveStoreDoc.data()?['isOpen'] == false) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('Market şu anda kapalı görünüyor. Sipariş alınamıyor.'),
-                backgroundColor: Colors.orange,
+                content: Text(
+                    '🔒 Bu market şu anda kapalı veya duraklatılmış. Sipariş alınamıyor.'),
+                backgroundColor: Colors.red,
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -602,9 +717,62 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
           final rawQueue = mData['activeQueueIds'];
           final activeAhead = rawQueue is List ? rawQueue.length : 0;
           final myEstimatedQueue = activeAhead + 1;
+          final liveOpen = (queueSnap.data == null || !queueSnap.data!.exists)
+              ? store.isOpen
+              : (mData['status'] == 'active' && mData['isOpen'] != false);
+          final isHoodServed = _selectedNeighborhood.isNotEmpty &&
+              store.activeNeighborhoodNames.contains(_selectedNeighborhood);
 
           return Column(
             children: [
+              if (!liveOpen)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 11),
+                  color: const Color(0xFFDC2626),
+                  child: const Row(
+                    children: [
+                      Icon(CupertinoIcons.lock_fill,
+                          color: Colors.white, size: 17),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Bu market şu an KAPALI veya duraklatıldı. Sipariş verilemez.',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_unsupportedSavedNeighborhood != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 10),
+                  color: const Color(0xFFFEF2F2),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.warning_amber_rounded,
+                          color: Color(0xFFDC2626), size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Kayıtlı mahalleniz ($_unsupportedSavedNeighborhood) bu marketin teslimat bölgesinde değil! Lütfen hizmet verilen mahalle seçin.',
+                          style: const TextStyle(
+                            color: Color(0xFF991B1B),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.all(14),
@@ -1136,11 +1304,14 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                     width: double.infinity,
                     height: 54,
                     child: ElevatedButton.icon(
-                      onPressed: _submitting
+                      onPressed: (_submitting || !liveOpen || !isHoodServed)
                           ? null
                           : () => _placeOrder(cart, myEstimatedQueue),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: _brandPurple,
+                        backgroundColor: !liveOpen
+                            ? Colors.grey.shade600
+                            : _brandPurple,
+                        disabledBackgroundColor: Colors.grey.shade400,
                         foregroundColor: Colors.white,
                         elevation: 0,
                         shape: RoundedRectangleBorder(

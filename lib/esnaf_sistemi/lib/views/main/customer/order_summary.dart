@@ -37,6 +37,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
   final userId = FirebaseAuth.instance.currentUser?.uid ?? "";
 
   String? selectedMahalle;
+  String? _unsupportedSavedNeighborhood;
   final _phoneController = TextEditingController();
   final _addressDescController = TextEditingController();
   final _orderNoteController = TextEditingController();
@@ -161,9 +162,14 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
                 : (data['phone'] ?? "");
         if (data['savedAddress'] != null) {
           final addr = data['savedAddress'];
-          final savedM = (addr['mahalle'] ?? "").toString();
-          if (storeNeighborhoods.contains(savedM)) {
-            selectedMahalle = savedM;
+          final savedM = (addr['mahalle'] ?? "").toString().trim();
+          if (savedM.isNotEmpty) {
+            if (storeNeighborhoods.contains(savedM)) {
+              selectedMahalle = savedM;
+              _unsupportedSavedNeighborhood = null;
+            } else {
+              _unsupportedSavedNeighborhood = savedM;
+            }
           }
         }
         _addressDescController.text =
@@ -207,6 +213,12 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     if (selectedMahalle == null || _addressDescController.text.trim().isEmpty) {
       _showErrorSnackBar(
           "Lütfen teslimat mahallesi ve adres tarifini eksiksiz doldurun.");
+      return;
+    }
+
+    if (!storeNeighborhoods.contains(selectedMahalle)) {
+      _showErrorSnackBar(
+          "🚫 Bu restoran seçtiğiniz ($selectedMahalle) mahallesine hizmet vermemektedir.");
       return;
     }
 
@@ -600,44 +612,77 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       );
 
   Widget _buildMahalleSelectorTile(DeliveryZoneRule? zone) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: trendyolOrange.withValues(alpha: 0.13),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: const Icon(CupertinoIcons.location_solid,
-            color: trendyolOrange, size: 18),
-      ),
-      title: Text(
-        selectedMahalle ?? "Teslimat Mahallesi Seçin *",
-        overflow: TextOverflow.ellipsis,
-        style: GoogleFonts.inter(
-          fontSize: 14,
-          color:
-              selectedMahalle == null ? Colors.black38 : const Color(0xFF1C1C1E),
-          fontWeight:
-              selectedMahalle == null ? FontWeight.w600 : FontWeight.w800,
-        ),
-      ),
-      subtitle: zone != null
-          ? Text(
-              'Min ₺${zone.minOrder.toInt()} • Kurye ${_deliveryFee <= 0 ? "Ücretsiz" : "₺${_deliveryFee.toInt()}"} • ~${zone.estimatedMinutes} dk',
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  color: _iosBlue,
-                  fontWeight: FontWeight.w700),
-            )
-          : const Text(
-              'Mahallenize göre kurye ücreti ve min. sepet görünür',
-              style: TextStyle(fontSize: 11, color: Colors.black45),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_unsupportedSavedNeighborhood != null && selectedMahalle == null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFFECACA)),
             ),
-      trailing: const Icon(CupertinoIcons.chevron_down,
-          size: 16, color: Colors.black38),
-      onTap: _showNeighborhoodPicker,
+            child: Row(
+              children: [
+                const Icon(Icons.warning_amber_rounded,
+                    color: Color(0xFFDC2626), size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Kayıtlı mahalleniz ($_unsupportedSavedNeighborhood) bu işletmenin hizmet bölgesinde değil! Aşağıdan hizmet verilen mahalle seçin.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF991B1B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: trendyolOrange.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(CupertinoIcons.location_solid,
+                color: trendyolOrange, size: 18),
+          ),
+          title: Text(
+            selectedMahalle ?? "Teslimat Mahallesi Seçin *",
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(
+              fontSize: 14,
+              color: selectedMahalle == null
+                  ? Colors.black38
+                  : const Color(0xFF1C1C1E),
+              fontWeight:
+                  selectedMahalle == null ? FontWeight.w600 : FontWeight.w800,
+            ),
+          ),
+          subtitle: zone != null
+              ? Text(
+                  'Min ₺${zone.minOrder.toInt()} • Kurye ${_deliveryFee <= 0 ? "Ücretsiz" : "₺${_deliveryFee.toInt()}"} • ~${zone.estimatedMinutes} dk',
+                  style: const TextStyle(
+                      fontSize: 11.5,
+                      color: _iosBlue,
+                      fontWeight: FontWeight.w700),
+                )
+              : const Text(
+                  'Mahallenize göre kurye ücreti ve min. sepet görünür',
+                  style: TextStyle(fontSize: 11, color: Colors.black45),
+                ),
+          trailing: const Icon(CupertinoIcons.chevron_down,
+              size: 16, color: Colors.black38),
+          onTap: _showNeighborhoodPicker,
+        ),
+      ],
     );
   }
 
@@ -780,6 +825,10 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
   }
 
   Future<void> _showNeighborhoodPicker() async {
+    final servedSet = storeNeighborhoods.toSet();
+    final unservedAll = pazarcikDeliveryNeighborhoods
+        .where((m) => !servedSet.contains(m))
+        .toList();
     String q = '';
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -789,6 +838,9 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       builder: (context) => StatefulBuilder(
         builder: (context, setMState) {
           final filtered = storeNeighborhoods
+              .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+              .toList();
+          final filteredUnserved = unservedAll
               .where((m) => q.isEmpty || m.toLowerCase().contains(q))
               .toList();
           return Container(
@@ -834,46 +886,125 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
                   ),
                 ),
                 Expanded(
-                  child: ListView.builder(
+                  child: ListView(
                     padding: const EdgeInsets.all(14),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, index) {
-                      final neighborhood = filtered[index];
-                      final rule = _zoneRulesMap[neighborhood];
-                      final isSel = selectedMahalle == neighborhood;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: ListTile(
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16)),
-                          title: Text(
-                            neighborhood,
-                            style: GoogleFonts.inter(
-                              fontWeight:
-                                  isSel ? FontWeight.w900 : FontWeight.w700,
-                              fontSize: 14,
+                    children: [
+                      if (filtered.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(left: 4, bottom: 8),
+                          child: Text(
+                            '✅ HİZMET VERİLEN MAHALLELER (${filtered.length})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF059669),
                             ),
                           ),
-                          subtitle: rule != null
-                              ? Text(
-                                  'Min ₺${rule.minOrder.toInt()} • Kurye ${rule.deliveryFee <= 0 ? "Ücretsiz" : "₺${rule.deliveryFee.toInt()}"} • ~${rule.estimatedMinutes} dk',
-                                  style: const TextStyle(
-                                      fontSize: 11.5, color: _iosBlue),
-                                )
-                              : null,
-                          trailing: isSel
-                              ? const Icon(
-                                  CupertinoIcons.check_mark_circled_solid,
-                                  color: trendyolOrange)
-                              : null,
-                          onTap: () => Navigator.pop(context, neighborhood),
                         ),
-                      );
-                    },
+                        ...filtered.map((neighborhood) {
+                          final rule = _zoneRulesMap[neighborhood];
+                          final isSel = selectedMahalle == neighborhood;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                              title: Text(
+                                neighborhood,
+                                style: GoogleFonts.inter(
+                                  fontWeight: isSel
+                                      ? FontWeight.w900
+                                      : FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: rule != null
+                                  ? Text(
+                                      'Min ₺${rule.minOrder.toInt()} • Kurye ${rule.deliveryFee <= 0 ? "Ücretsiz" : "₺${rule.deliveryFee.toInt()}"} • ~${rule.estimatedMinutes} dk',
+                                      style: const TextStyle(
+                                          fontSize: 11.5, color: _iosBlue),
+                                    )
+                                  : null,
+                              trailing: isSel
+                                  ? const Icon(
+                                      CupertinoIcons.check_mark_circled_solid,
+                                      color: trendyolOrange)
+                                  : null,
+                              onTap: () => Navigator.pop(context, neighborhood),
+                            ),
+                          );
+                        }),
+                      ],
+                      if (filteredUnserved.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(
+                              left: 4, top: 10, bottom: 8),
+                          child: Text(
+                            '🚫 HİZMET VERİLMEYEN MAHALLELER (${filteredUnserved.length})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFFDC2626),
+                            ),
+                          ),
+                        ),
+                        ...filteredUnserved.map((neighborhood) {
+                          return Opacity(
+                            opacity: 0.62,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.shade100,
+                                borderRadius: BorderRadius.circular(16),
+                                border:
+                                    Border.all(color: Colors.grey.shade300),
+                              ),
+                              child: ListTile(
+                                title: Text(
+                                  neighborhood,
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.black54,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                subtitle: const Text(
+                                  'Bu işletme bu mahalleye teslimat yapmamaktadır',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFFDC2626),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                trailing: const Icon(CupertinoIcons.nosign,
+                                    color: Color(0xFFDC2626), size: 18),
+                                onTap: () {
+                                  showCupertinoDialog(
+                                    context: context,
+                                    builder: (dCtx) => CupertinoAlertDialog(
+                                      title:
+                                          const Text('Teslimat Bölgesi Dışında'),
+                                      content: Text(
+                                          '${_storeDisplayName.isNotEmpty ? _storeDisplayName : "Bu işletme"} seçtiğiniz "$neighborhood" mahallesine şu an hizmet vermemektedir. Lütfen hizmet verilen mahallelerden birini seçin.'),
+                                      actions: [
+                                        CupertinoDialogAction(
+                                          child: const Text('Anladım'),
+                                          onPressed: () => Navigator.pop(dCtx),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -882,7 +1013,12 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         },
       ),
     );
-    if (picked != null && mounted) setState(() => selectedMahalle = picked);
+    if (picked != null && mounted) {
+      setState(() {
+        selectedMahalle = picked;
+        _unsupportedSavedNeighborhood = null;
+      });
+    }
   }
 
   Widget _buildOrderItemsAndTotalsCard() {

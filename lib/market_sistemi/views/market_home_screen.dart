@@ -947,149 +947,190 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
   }
 
   Widget _buildDealsAndFeaturedShowcase(bool isDark) {
+    // Önce yalnızca AKTİF marketleri çek; silinmiş veya duraklatılmış marketlerin ürünleri asla görünmesin
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
-          .collection('market_products')
-          .limit(120)
+          .collection('markets')
+          .where('status', isEqualTo: 'active')
+          .limit(100)
           .snapshots(),
-      builder: (context, snap) {
-        if (!snap.hasData) return const SizedBox.shrink();
-        final all = snap.data!.docs
-            .map((d) => MarketProduct.fromDoc(d))
-            .where((p) => p.isInStock)
-            .toList();
-        if (all.isEmpty) return const SizedBox.shrink();
+      builder: (context, mSnap) {
+        if (!mSnap.hasData || mSnap.data!.docs.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        final activeMarkets = <String, MarketStore>{};
+        for (final doc in mSnap.data!.docs) {
+          final st = MarketStore.fromDoc(doc);
+          activeMarkets[st.id] = st;
+          if (st.ownerId.isNotEmpty) activeMarkets[st.ownerId] = st;
+        }
 
-        // 1. Market Fırsatları (isDeal veya indirimli olanlar — en yüksek indirim en başta!)
-        final deals = all.where((p) => p.isDeal || p.hasDiscount).toList()
-          ..sort((a, b) {
-            if (a.hasDiscount != b.hasDiscount) return a.hasDiscount ? -1 : 1;
-            if (a.discountPercent != b.discountPercent) {
-              return b.discountPercent.compareTo(a.discountPercent);
-            }
-            if (a.isDeal != b.isDeal) return a.isDeal ? -1 : 1;
-            return b.salesCount.compareTo(a.salesCount);
-          });
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('market_products')
+              .limit(120)
+              .snapshots(),
+          builder: (context, snap) {
+            if (!snap.hasData) return const SizedBox.shrink();
+            final all = snap.data!.docs
+                .map((d) => MarketProduct.fromDoc(d))
+                .where((p) =>
+                    p.isInStock && activeMarkets.containsKey(p.marketId))
+                .toList();
+            if (all.isEmpty) return const SizedBox.shrink();
 
-        // 2. Öne Çıkanlar (indirimliler öncelikli, ardından isFeatured ve çok satanlar)
-        final featured = List<MarketProduct>.from(all)
-          ..sort((a, b) {
-            int score(MarketProduct p) {
-              int s = 0;
-              if (p.hasDiscount) s += 100 + p.discountPercent;
-              if (p.isFeatured) s += 60;
-              if (p.isDeal) s += 40;
-              s += p.salesCount;
-              return s;
-            }
+            // 1. Market Fırsatları (açık marketler üstte, en yüksek indirim en başta!)
+            final deals = all.where((p) => p.isDeal || p.hasDiscount).toList()
+              ..sort((a, b) {
+                final aOpen = activeMarkets[a.marketId]?.isOpen ?? false;
+                final bOpen = activeMarkets[b.marketId]?.isOpen ?? false;
+                if (aOpen != bOpen) return aOpen ? -1 : 1;
+                if (a.hasDiscount != b.hasDiscount) return a.hasDiscount ? -1 : 1;
+                if (a.discountPercent != b.discountPercent) {
+                  return b.discountPercent.compareTo(a.discountPercent);
+                }
+                if (a.isDeal != b.isDeal) return a.isDeal ? -1 : 1;
+                return b.salesCount.compareTo(a.salesCount);
+              });
 
-            return score(b).compareTo(score(a));
-          });
+            // 2. Öne Çıkanlar (açık marketler üstte, indirimliler öncelikli)
+            final featured = List<MarketProduct>.from(all)
+              ..sort((a, b) {
+                final aOpen = activeMarkets[a.marketId]?.isOpen ?? false;
+                final bOpen = activeMarkets[b.marketId]?.isOpen ?? false;
+                if (aOpen != bOpen) return aOpen ? -1 : 1;
+                int score(MarketProduct p) {
+                  int s = 0;
+                  if (p.hasDiscount) s += 100 + p.discountPercent;
+                  if (p.isFeatured) s += 60;
+                  if (p.isDeal) s += 40;
+                  s += p.salesCount;
+                  return s;
+                }
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (deals.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFEF4444), Color(0xFFF97316)],
+                return score(b).compareTo(score(a));
+              });
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (deals.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFFEF4444), Color(0xFFF97316)],
+                            ),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            '⚡ FIRSATLAR',
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900),
+                          ),
                         ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text(
-                        '⚡ FIRSATLAR',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Market Fırsatları',
-                        style: GoogleFonts.inter(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w900,
-                          color: isDark
-                              ? Colors.white
-                              : const Color(0xFF0F172A),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Market Fırsatları',
+                            style: GoogleFonts.inter(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF0F172A),
+                            ),
+                          ),
                         ),
-                      ),
+                        const Text(
+                          'İndirimler Öncelikli',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.deepOrange,
+                          ),
+                        ),
+                      ],
                     ),
-                    const Text(
-                      'İndirimler Öncelikli',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.deepOrange,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 186,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  itemCount: deals.take(12).length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (_, i) => _dealProductCard(deals[i], isDark,
-                      highlightDeal: true),
-                ),
-              ),
-            ],
-
-            // 🌟 Öne Çıkan Ürünler
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: Row(
-                children: [
-                  Text(
-                    '🌟 Öne Çıkan Market Ürünleri',
-                    style: GoogleFonts.inter(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                  SizedBox(
+                    height: 186,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      itemCount: deals.take(12).length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 10),
+                      itemBuilder: (_, i) {
+                        final prod = deals[i];
+                        final open =
+                            activeMarkets[prod.marketId]?.isOpen ?? false;
+                        return _dealProductCard(prod, isDark,
+                            highlightDeal: true, isMarketOpen: open);
+                      },
                     ),
                   ),
                 ],
-              ),
-            ),
-            SizedBox(
-              height: 178,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                itemCount: featured.take(12).length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, i) => _dealProductCard(featured[i], isDark),
-              ),
-            ),
-          ],
+
+                // 🌟 Öne Çıkan Ürünler
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        '🌟 Öne Çıkan Market Ürünleri',
+                        style: GoogleFonts.inter(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: 178,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    itemCount: featured.take(12).length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (_, i) {
+                      final prod = featured[i];
+                      final open =
+                          activeMarkets[prod.marketId]?.isOpen ?? false;
+                      return _dealProductCard(prod, isDark, isMarketOpen: open);
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
   }
 
   Widget _dealProductCard(MarketProduct p, bool isDark,
-      {bool highlightDeal = false}) {
+      {bool highlightDeal = false, bool isMarketOpen = true}) {
     final cat = findMarketCategory(p.categoryId);
-    final badgeText = p.hasDiscount
-        ? '-%${p.discountPercent} İNDİRİM'
-        : (p.dealLabel.isNotEmpty
-            ? p.dealLabel
-            : (p.isDeal ? 'Fırsat' : 'Öne Çıkan'));
+    final badgeText = !isMarketOpen
+        ? 'KAPALI'
+        : (p.hasDiscount
+            ? '-%${p.discountPercent} İNDİRİM'
+            : (p.dealLabel.isNotEmpty
+                ? p.dealLabel
+                : (p.isDeal ? 'Fırsat' : 'Öne Çıkan')));
 
-    return InkWell(
+    return Opacity(
+      opacity: isMarketOpen ? 1.0 : 0.56,
+      child: InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: () => _openProductStore(p),
       child: Container(
@@ -1220,6 +1261,7 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 
@@ -1350,17 +1392,61 @@ class _MarketStoreCard extends StatelessWidget {
                   const BorderRadius.vertical(top: Radius.circular(20)),
               child: Stack(
                 children: [
-                  SizedBox(
-                    height: 126,
-                    width: double.infinity,
-                    child: store.coverUrl.isNotEmpty
-                        ? Image.network(
-                            store.coverUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _defaultCover(),
-                          )
-                        : _defaultCover(),
+                  ColorFiltered(
+                    colorFilter: store.isOpen
+                        ? const ColorFilter.mode(
+                            Colors.transparent, BlendMode.dst)
+                        : const ColorFilter.matrix(<double>[
+                            0.2126, 0.7152, 0.0722, 0, 0,
+                            0.2126, 0.7152, 0.0722, 0, 0,
+                            0.2126, 0.7152, 0.0722, 0, 0,
+                            0, 0, 0, 1, 0,
+                          ]),
+                    child: SizedBox(
+                      height: 126,
+                      width: double.infinity,
+                      child: store.coverUrl.isNotEmpty
+                          ? Image.network(
+                              store.coverUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => _defaultCover(),
+                            )
+                          : _defaultCover(),
+                    ),
                   ),
+                  if (!store.isOpen)
+                    Positioned.fill(
+                      child: Container(
+                        color: Colors.black.withOpacity(0.45),
+                        alignment: Alignment.center,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.78),
+                            borderRadius: BorderRadius.circular(99),
+                            border:
+                                Border.all(color: Colors.white30, width: 1),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(CupertinoIcons.lock_fill,
+                                  color: Colors.redAccent, size: 14),
+                              SizedBox(width: 6),
+                              Text(
+                                'ŞU AN KAPALI • Sipariş Alınmıyor',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   // Açık / Kapalı rozeti
                   Positioned(
                     top: 10,
@@ -1371,7 +1457,7 @@ class _MarketStoreCard extends StatelessWidget {
                       decoration: BoxDecoration(
                         color: store.isOpen
                             ? const Color(0xFF10B981)
-                            : Colors.redAccent,
+                            : Colors.grey.shade700,
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
