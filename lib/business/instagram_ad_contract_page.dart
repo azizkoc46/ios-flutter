@@ -9,16 +9,21 @@ import '../admin/admin_notification_service.dart';
 import '../market_sistemi/widgets/market_promo_packages_sheet.dart';
 import 'merchant_ad_service.dart';
 
-/// Seçilebilir ücretli reklam paketi özeti (mevcut tüm paketleri tek listede toplar).
+/// Seçilebilir ücretli reklam paketi özeti (Esnaf Reklam Paketleri Firestore verisiyle canlı senkronize).
 class _SelectablePaidPackage {
   final String id;
-  final String category; // 'Dönemsel Paket' | 'Market Vitrin' | 'Restoran & Kafe' | 'Tekil Hizmet'
+  final String category; // 'Dönemsel Esnaf Paketi' | 'Market Fırsat & Öne Çıkan' | 'Restoran & Kafe Paketi' | 'Tekil / Modüler Hizmet'
   final String name;
   final String badge;
+  final bool isPopular;
   final String periodLabel;
   final double netPrice;
   final int vatRate;
   final String description;
+  final String recommendedFor;
+  final int? dailyStories;
+  final int? weeklyPosts;
+  final int? pushNotifications;
   final List<String> deliverables;
   final int? marketExtraQuota;
 
@@ -27,10 +32,15 @@ class _SelectablePaidPackage {
     required this.category,
     required this.name,
     required this.badge,
+    this.isPopular = false,
     required this.periodLabel,
     required this.netPrice,
     required this.vatRate,
     required this.description,
+    this.recommendedFor = '',
+    this.dailyStories,
+    this.weeklyPosts,
+    this.pushNotifications,
     required this.deliverables,
     this.marketExtraQuota,
   });
@@ -147,7 +157,7 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
     final discount = config.getDiscount(_selectedPeriod);
     final list = <_SelectablePaidPackage>[];
 
-    // 1) Dönemsel Esnaf Paketleri (Başlangıç, Büyüme, VIP)
+    // 1) Dönemsel Esnaf Paketleri (Esnaf Reklam Paketleri Firestore verisiyle canlı senkronize)
     for (final p in config.packages) {
       final total = p.getTotalPrice(_selectedPeriod, discount);
       list.add(_SelectablePaidPackage(
@@ -155,10 +165,15 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
         category: 'Dönemsel Esnaf Paketi',
         name: p.name,
         badge: p.badge,
+        isPopular: p.isPopular,
         periodLabel: _selectedPeriod.label,
         netPrice: total,
         vatRate: config.vatRate,
         description: p.subtitle,
+        recommendedFor: p.recommendedFor,
+        dailyStories: p.dailyStories,
+        weeklyPosts: p.weeklyPosts,
+        pushNotifications: p.pushNotifications,
         deliverables: p.perks,
       ));
     }
@@ -906,96 +921,286 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
                   ),
                   ...entry.value.map((pkg) {
                     final isSelected = pkg.id == selectedPaid.id;
+                    final visibleDeliverables = isSelected
+                        ? pkg.deliverables
+                        : pkg.deliverables.take(3).toList();
+                    final remainingCount =
+                        pkg.deliverables.length - visibleDeliverables.length;
+
                     return GestureDetector(
                       onTap: () =>
                           setState(() => _selectedPaidPackageId = pkg.id),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(14),
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(15),
                         decoration: BoxDecoration(
                           color: isSelected
                               ? _igPurple.withValues(alpha: isDark ? 0.22 : 0.06)
                               : (isDark
                                   ? const Color(0xFF131B2E)
                                   : Colors.white),
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                             color: isSelected
                                 ? _igPurple
                                 : (isDark
                                     ? Colors.white12
-                                    : Colors.grey.shade300),
+                                    : Colors.grey.shade200),
                             width: isSelected ? 2 : 1,
                           ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black
+                                  .withValues(alpha: isSelected ? 0.06 : 0.025),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
                         ),
-                        child: Row(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              isSelected
-                                  ? CupertinoIcons.checkmark_circle_fill
-                                  : CupertinoIcons.circle,
-                              color: isSelected ? _igPurple : Colors.grey,
-                              size: 22,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                            // Üst Satır: Seçim İkonu + Rozet + İsim + Fiyat
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Icon(
+                                    isSelected
+                                        ? CupertinoIcons.checkmark_circle_fill
+                                        : CupertinoIcons.circle,
+                                    color: isSelected ? _igPurple : Colors.grey,
+                                    size: 23,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          pkg.name,
-                                          style: GoogleFonts.inter(
-                                            fontWeight: FontWeight.w900,
-                                            fontSize: 13.5,
-                                            color: isDark
-                                                ? Colors.white
-                                                : Colors.black87,
+                                      if (pkg.badge.isNotEmpty)
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(bottom: 5),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: pkg.isPopular
+                                                ? const Color(0xFFFF6B00)
+                                                    .withValues(alpha: 0.14)
+                                                : _igPurple.withValues(
+                                                    alpha: 0.12),
+                                            borderRadius:
+                                                BorderRadius.circular(7),
+                                          ),
+                                          child: Text(
+                                            pkg.badge,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w900,
+                                              color: pkg.isPopular
+                                                  ? const Color(0xFFEA580C)
+                                                  : _igPurple,
+                                            ),
                                           ),
                                         ),
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              pkg.name,
+                                              style: GoogleFonts.inter(
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 14.5,
+                                                color: isDark
+                                                    ? Colors.white
+                                                    : const Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
+                                            children: [
+                                              Text(
+                                                '₺${pkg.netPrice.toStringAsFixed(0)}',
+                                                style: GoogleFonts.inter(
+                                                  fontWeight: FontWeight.w900,
+                                                  fontSize: 18,
+                                                  color: _igPurple,
+                                                ),
+                                              ),
+                                              Text(
+                                                pkg.periodLabel,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: isDark
+                                                      ? Colors.white60
+                                                      : Colors.black54,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ),
+                                      const SizedBox(height: 3),
                                       Text(
-                                        '₺${pkg.netPrice.toStringAsFixed(0)}',
-                                        style: GoogleFonts.inter(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 16,
-                                          color: _igPurple,
+                                        pkg.vatRate > 0
+                                            ? 'Net ₺${pkg.netPrice.toStringAsFixed(0)} + %${pkg.vatRate} KDV = Toplam ₺${pkg.totalWithVat.toStringAsFixed(0)}'
+                                            : 'Toplam Net Fiyat: ₺${pkg.totalWithVat.toStringAsFixed(0)}',
+                                        style: TextStyle(
+                                          fontSize: 11.2,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark
+                                              ? Colors.white60
+                                              : const Color(0xFF059669),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${pkg.periodLabel}${pkg.vatRate > 0 ? ' • +%${pkg.vatRate} KDV (Toplam ₺${pkg.totalWithVat.toStringAsFixed(0)})' : ' • Net Fiyat'}',
-                                    style: TextStyle(
-                                      fontSize: 11.2,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark
-                                          ? Colors.white60
-                                          : Colors.black54,
-                                    ),
+                                ),
+                              ],
+                            ),
+
+                            if (pkg.description.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                pkg.description,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : const Color(0xFF475569),
+                                ),
+                              ),
+                            ],
+
+                            // Hikaye / Gönderi / Bildirim Hızlı Özet Rozetleri (Dönemsel Esnaf Paketleri)
+                            if (pkg.dailyStories != null &&
+                                pkg.weeklyPosts != null) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  _metricPill(
+                                    '📸 Günde ${pkg.dailyStories} Hikaye',
+                                    isDark,
                                   ),
-                                  if (pkg.description.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      pkg.description,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: isDark
-                                            ? Colors.white54
-                                            : Colors.black54,
-                                      ),
+                                  _metricPill(
+                                    '🖼️ Haftada ${pkg.weeklyPosts} Gönderi',
+                                    isDark,
+                                  ),
+                                  if ((pkg.pushNotifications ?? 0) > 0)
+                                    _metricPill(
+                                      '🔔 ${pkg.pushNotifications} Toplu Bildirim',
+                                      isDark,
                                     ),
-                                  ],
                                 ],
                               ),
-                            ),
+                            ],
+
+                            // Canlı Paket Detay Maddeleri (Esnaf Reklam Paketleri'nden doğrudan çekilir)
+                            if (visibleDeliverables.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Divider(
+                                height: 1,
+                                color: isDark
+                                    ? Colors.white12
+                                    : Colors.black.withValues(alpha: 0.06),
+                              ),
+                              const SizedBox(height: 9),
+                              Text(
+                                'Paket İçeriği ve Haklar (${pkg.deliverables.length} Madde):',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDark
+                                      ? Colors.white
+                                      : const Color(0xFF1E293B),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ...visibleDeliverables.map(
+                                (item) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 5),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Padding(
+                                        padding: EdgeInsets.only(top: 1),
+                                        child: Icon(
+                                          CupertinoIcons.check_mark_circled_solid,
+                                          size: 15,
+                                          color: Color(0xFF10B981),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          item,
+                                          style: TextStyle(
+                                            fontSize: 11.8,
+                                            height: 1.38,
+                                            fontWeight: FontWeight.w600,
+                                            color: isDark
+                                                ? Colors.white70
+                                                : const Color(0xFF334155),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (remainingCount > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    '+$remainingCount madde daha • Tüm detayları görmek ve seçmek için dokunun ↓',
+                                    style: const TextStyle(
+                                      fontSize: 11.2,
+                                      fontWeight: FontWeight.w800,
+                                      color: _igPurple,
+                                    ),
+                                  ),
+                                ),
+                            ],
+
+                            if (isSelected &&
+                                pkg.recommendedFor.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? Colors.white.withValues(alpha: 0.06)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '🎯 Kimler İçin İdeal: ${pkg.recommendedFor}',
+                                  style: TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? Colors.white70
+                                        : Colors.black54,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1280,6 +1485,26 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
             color: isDark ? Colors.white12 : Colors.grey.shade200),
       ),
       child: child,
+    );
+  }
+
+  Widget _metricPill(String label, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          color: isDark ? Colors.white : const Color(0xFF1E293B),
+        ),
+      ),
     );
   }
 

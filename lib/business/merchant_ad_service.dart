@@ -602,8 +602,8 @@ class MerchantAdService {
       '• Günlük hikaye ve gönderi kotaları dengeli tutularak takipçilerin ilgisinin diri kalması sağlanır.\n'
       '• Tüm tanıtımlar şeffaf, ölçülebilir ve yerel ekonomiyi canlandırma odaklıdır.';
 
-  /// Firestore'daki reklam paketleri şablonunu ilk defa doldurur veya günceller
-  Future<void> initializeDefaultConfigInFirestore({bool forceSync = true}) async {
+  /// Firestore'daki reklam paketleri şablonunu yalnızca doküman yoksa oluşturur (admin düzenlemelerini asla ezmez)
+  Future<void> initializeDefaultConfigInFirestore({bool forceSync = false}) async {
     try {
       final docRef = FirebaseFirestore.instance.collection(_collectionName).doc(_docName);
       final snap = await docRef.get();
