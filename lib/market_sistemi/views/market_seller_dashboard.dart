@@ -41,43 +41,6 @@ class _MarketSellerDashboardState extends State<MarketSellerDashboard>
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 4, vsync: this);
-    _ensureMarketDocExists();
-  }
-
-  Future<void> _ensureMarketDocExists() async {
-    final ref =
-        FirebaseFirestore.instance.collection('markets').doc(widget.marketId);
-    final doc = await ref.get();
-    if (!doc.exists) {
-      await ref.set({
-        'ownerId': widget.marketId,
-        'name': 'Pazarcık Süper Market',
-        'description': 'Dakikalar içinde taze market ürünleri kapınızda!',
-        'logoUrl': '',
-        'coverUrl': '',
-        'phone': '',
-        'address': 'Pazarcık Merkez / Kahramanmaraş',
-        'mapLink': '',
-        'isOpen': true,
-        'deliveryTimeMin': 15,
-        'deliveryTimeMax': 30,
-        'minOrderAmount': 100,
-        'deliveryFee': 15,
-        'freeDeliveryOver': 400,
-        'rating': 5.0,
-        'reviewCount': 0,
-        'acceptCash': true,
-        'acceptCard': true,
-        'acceptIban': false,
-        'ibanNumber': '',
-        'bankName': 'Ziraat Bankası',
-        'ibanHolderName': '',
-        'workingHours': '08:00 - 23:30',
-        'status': 'active',
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    }
   }
 
   @override
@@ -163,10 +126,23 @@ class _SellerOrdersTab extends StatelessWidget {
     final data = orderDoc.data() as Map<String, dynamic>;
     final prevStatus = (data['status'] ?? '').toString();
 
-    await orderDoc.reference.update({
+    final updateMap = <String, dynamic>{
       'status': newStatus,
       'lastUpdate': FieldValue.serverTimestamp(),
-    });
+    };
+
+    // Teslim edildiğinde 1 saat sonra otomatik değerlendirme bildirimi planla
+    if (newStatus == 'Teslim Edildi') {
+      updateMap['deliveredAt'] = FieldValue.serverTimestamp();
+      updateMap['reviewNotifyAt'] =
+          Timestamp.fromDate(DateTime.now().add(const Duration(hours: 1)));
+      updateMap['reviewNotificationSent'] = false;
+      if (data['isReviewed'] != true) {
+        updateMap['isReviewed'] = false;
+      }
+    }
+
+    await orderDoc.reference.update(updateMap);
 
     // Sipariş ilk kez onaylandığında sınırlı stoklu ürünlerden düş
     if (prevStatus == 'Onay Bekliyor' && newStatus == 'Sipariş Onaylandı') {
@@ -1013,12 +989,15 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
   final _stockCtrl = TextEditingController(text: '25');
   final _descCtrl = TextEditingController();
   final _imageUrlCtrl = TextEditingController();
+  final _dealLabelCtrl = TextEditingController();
 
   String _categoryId = 'icecek';
   String _subCategory = 'Gazlı İçecekler';
   String _unitType = 'Adet';
   bool _unlimitedStock = true;
   bool _isAlcohol = false;
+  bool _isFeatured = false;
+  bool _isDeal = false;
   bool _lookingUp = false;
   bool _uploadingImage = false;
   bool _saving = false;
@@ -1046,6 +1025,9 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
       _unitType = kMarketUnits.contains(e.unitType) ? e.unitType : 'Adet';
       _unlimitedStock = e.unlimitedStock;
       _isAlcohol = e.isAlcohol;
+      _isFeatured = e.isFeatured;
+      _isDeal = e.isDeal;
+      _dealLabelCtrl.text = e.dealLabel;
     } else if (widget.preScannedBarcode != null &&
         widget.preScannedBarcode!.isNotEmpty) {
       _barcodeCtrl.text = widget.preScannedBarcode!;
@@ -1066,6 +1048,7 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
     _stockCtrl.dispose();
     _descCtrl.dispose();
     _imageUrlCtrl.dispose();
+    _dealLabelCtrl.dispose();
     super.dispose();
   }
 
@@ -1203,6 +1186,9 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
         'isAvailable': true,
         'isAlcohol': _isAlcohol ||
             _subCategory.toLowerCase().contains('alkol'),
+        'isFeatured': _isFeatured,
+        'isDeal': _isDeal,
+        'dealLabel': _dealLabelCtrl.text.trim(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
 
@@ -1560,6 +1546,73 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
                   const SizedBox(height: 10),
                   _tf(_descCtrl, 'Ürün Açıklaması', CupertinoIcons.doc_text,
                       maxLines: 2),
+                  const SizedBox(height: 12),
+
+                  // 🔥 Fırsat & Öne Çıkanlar Ayarları
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.orange.shade200),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const Text('⚡', style: TextStyle(fontSize: 18)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Market Fırsatlarında Göster',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13)),
+                                  Text('Ana sayfa ve Market Fırsatları vitrininde çıkar',
+                                      style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: Colors.black54)),
+                                ],
+                              ),
+                            ),
+                            CupertinoSwitch(
+                              value: _isDeal,
+                              activeTrackColor: Colors.deepOrange,
+                              onChanged: (v) => setState(() => _isDeal = v),
+                            ),
+                          ],
+                        ),
+                        if (_isDeal) ...[
+                          const SizedBox(height: 8),
+                          _tf(
+                            _dealLabelCtrl,
+                            'Fırsat Etiketi (Örn: Günün Fırsatı, Süper İndirim)',
+                            CupertinoIcons.flame_fill,
+                          ),
+                        ],
+                        const Divider(height: 16),
+                        Row(
+                          children: [
+                            const Text('🌟', style: TextStyle(fontSize: 18)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text('Öne Çıkan Ürün Olarak İşaretle',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13)),
+                            ),
+                            CupertinoSwitch(
+                              value: _isFeatured,
+                              activeTrackColor: _brandPurple,
+                              onChanged: (v) => setState(() => _isFeatured = v),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 18),
                   SizedBox(
                     height: 52,
@@ -2225,6 +2278,9 @@ class _SellerSummaryTab extends StatelessWidget {
         'imageUrl': '',
         'isAvailable': true,
         'isAlcohol': false,
+        'isFeatured': s['discountPrice'] != null,
+        'isDeal': s['discountPrice'] != null,
+        'dealLabel': s['discountPrice'] != null ? 'Günün Fırsatı' : '',
         'salesCount': 0,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),

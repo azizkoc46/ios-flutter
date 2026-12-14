@@ -800,25 +800,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 const VendorApplicationPage()),
                       ),
                     ),
-                  // 🛒 Online Market Paneli / Başvuru
+                  // 🛒 Online Market Paneli / Başvuru (Yemek sistemi gibi sadece onaylı market açılır)
                   Builder(
                     builder: (context) {
                       final marketUid =
                           FirebaseAuth.instance.currentUser?.uid ?? '';
                       if (marketUid.isEmpty) return const SizedBox.shrink();
+                      final marketStatus =
+                          (userData['marketStatus'] ?? '').toString();
                       return StreamBuilder<DocumentSnapshot>(
                         stream: FirebaseFirestore.instance
                             .collection('markets')
                             .doc(marketUid)
                             .snapshots(),
                         builder: (context, mSnap) {
-                          final hasMarket = mSnap.hasData &&
+                          final hasApprovedMarket = mSnap.hasData &&
                               mSnap.data!.exists &&
                               ((mSnap.data!.data()
                                           as Map<String, dynamic>?)?['status'] ??
-                                      'active') ==
+                                      '') ==
                                   'active';
-                          if (hasMarket || isAdmin) {
+                          if (hasApprovedMarket) {
                             return _menuItem(
                               Icons.local_grocery_store_rounded,
                               "Online Marketimi Yönet",
@@ -834,9 +836,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             );
                           }
+                          if (marketStatus == 'pending') {
+                            return _menuItem(
+                              Icons.hourglass_top_rounded,
+                              "Market Başvurusu İnceleniyor",
+                              isDark: isDark,
+                              color: Colors.orange,
+                              onTap: () => Navigator.push(
+                                context,
+                                CupertinoPageRoute(
+                                  builder: (_) => const MarketApplicationPage(),
+                                ),
+                              ),
+                            );
+                          }
                           return _menuItem(
                             Icons.local_grocery_store_outlined,
-                            "Online Market Aç (Ücretsiz)",
+                            "Online Market Aç (Başvuru)",
                             isDark: isDark,
                             color: const Color(0xFF5D3EBC),
                             onTap: () => Navigator.push(

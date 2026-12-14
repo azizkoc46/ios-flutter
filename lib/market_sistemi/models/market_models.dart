@@ -146,6 +146,9 @@ class MarketProduct {
   final int stockCount;
   final bool isAvailable;
   final bool isAlcohol;
+  final bool isFeatured;
+  final bool isDeal;
+  final String dealLabel;
   final List<String> tags;
   final int salesCount;
 
@@ -168,6 +171,9 @@ class MarketProduct {
     required this.stockCount,
     required this.isAvailable,
     required this.isAlcohol,
+    this.isFeatured = false,
+    this.isDeal = false,
+    this.dealLabel = '',
     required this.tags,
     required this.salesCount,
   });
@@ -228,6 +234,9 @@ class MarketProduct {
       isAvailable: d['isAvailable'] != false,
       isAlcohol: d['isAlcohol'] == true ||
           (d['subCategory'] ?? '').toString().toLowerCase().contains('alkol'),
+      isFeatured: d['isFeatured'] == true,
+      isDeal: d['isDeal'] == true || d['isMonthlyDeal'] == true,
+      dealLabel: (d['dealLabel'] ?? '').toString(),
       tags: (d['tags'] is List)
           ? (d['tags'] as List).map((e) => e.toString()).toList()
           : const [],
@@ -253,6 +262,9 @@ class MarketProduct {
         'stockCount': stockCount,
         'isAvailable': isAvailable,
         'isAlcohol': isAlcohol,
+        'isFeatured': isFeatured,
+        'isDeal': isDeal,
+        'dealLabel': dealLabel,
         'tags': tags,
         'salesCount': salesCount,
       };

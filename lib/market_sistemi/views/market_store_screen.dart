@@ -9,6 +9,7 @@ import '../market_categories.dart';
 import '../models/market_models.dart';
 import '../providers/market_cart_provider.dart';
 import '../services/barcode_ai_service.dart';
+import '../widgets/market_review_sheet.dart';
 import 'market_cart_checkout_screen.dart';
 
 /// Getir Market / Yemeksepeti Market tarzı Mağaza & Ürünler Ekranı
@@ -442,6 +443,40 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
                                       color: Colors.white70, fontSize: 11),
                                 ),
                               ],
+                            ),
+                          ),
+                          // ⭐ Yorumlar Butonu
+                          GestureDetector(
+                            onTap: () => MarketReviewsListSheet.show(
+                              context,
+                              marketId: widget.store.id,
+                              marketName: widget.store.name,
+                              marketOwnerId: widget.store.ownerId,
+                            ),
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.18),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.star_rounded,
+                                      color: _accentYellow, size: 15),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    widget.store.rating.toStringAsFixed(1),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           // 🤖 Yapay Zeka Asistan Butonu

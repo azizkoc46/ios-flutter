@@ -1161,3 +1161,90 @@ exports.adminSyncIskurJobs = onCall(async (request) => {
   return res;
 });
 
+// ═════════════════════════════════════════════════════════════════════════════
+// 🛒 MARKET SİPARİŞİ TESLİMİNDEN 1 SAAT SONRA DEĞERLENDİRME / YORUM BİLDİRİMİ
+// ═════════════════════════════════════════════════════════════════════════════
+exports.sendMarketReviewReminders = onSchedule(
+    {
+      schedule: "every 15 minutes",
+      timeZone: "Europe/Istanbul",
+      region: "us-central1",
+    },
+    async () => {
+      const now = Date.now();
+      const oneHourAgo = new Date(now - 60 * 60 * 1000);
+
+      const snap = await db
+          .collection("orders")
+          .where("orderType", "==", "market")
+          .where("status", "==", "Teslim Edildi")
+          .limit(100)
+          .get();
+
+      let sentCount = 0;
+
+      for (const doc of snap.docs) {
+        const d = doc.data() || {};
+        if (d.reviewNotificationSent === true || d.isReviewed === true) {
+          continue;
+        }
+
+        const deliveredTs = d.deliveredAt || d.lastUpdate;
+        const deliveredDate =
+          deliveredTs && typeof deliveredTs.toDate === "function"
+            ? deliveredTs.toDate()
+            : null;
+        if (!deliveredDate || deliveredDate > oneHourAgo) {
+          continue;
+        }
+
+        const customerId = String(d.customerId || d.userId || "").trim();
+        if (!customerId) continue;
+
+        const storeName = String(d.storeName || "Market").trim();
+        const orderNumber = String(d.orderNumber || doc.id.slice(0, 6)).trim();
+        const title = `⭐ ${storeName} Siparişinizi Değerlendirin!`;
+        const body = `#${orderNumber} numaralı market siparişiniz teslim edildi. İsminizi gizleyerek veya baş harflerinizle marketi puanlayın!`;
+
+        try {
+          await db.collection("notifications").add({
+            to: customerId,
+            title,
+            message: body,
+            orderId: doc.id,
+            marketId: String(d.marketId || d.sellerId || ""),
+            storeName,
+            type: "market_review_reminder",
+            isRead: false,
+            time: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+          await db.collection("user_notification_requests").add({
+            targetUid: customerId,
+            title,
+            body,
+            type: "market_review_reminder",
+            orderId: doc.id,
+            status: "queued",
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+          await doc.ref.update({
+            reviewNotificationSent: true,
+            reviewNotificationSentAt:
+              admin.firestore.FieldValue.serverTimestamp(),
+          });
+          sentCount++;
+        } catch (err) {
+          logger.warn("Market review reminder error", {
+            orderId: doc.id,
+            err,
+          });
+        }
+      }
+
+      logger.info(`Market 1-hour review reminders processed: ${sentCount} sent.`);
+    },
+);
+
+

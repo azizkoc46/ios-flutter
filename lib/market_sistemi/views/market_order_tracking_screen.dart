@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/customer/widgets/live_courier_map_card.dart';
+import '../widgets/market_review_sheet.dart';
 
 /// Canlı Market Sipariş Takibi, Dinamik Sıra Sistemi & Canlı Kurye Haritası
 ///
@@ -110,6 +111,9 @@ class MarketOrderTrackingScreen extends StatelessWidget {
           final stage = _stageIndex(status);
           final isCancelled = status.contains('İptal');
           final isFinished = stage == 4 || isCancelled;
+          final isReviewed = data['isReviewed'] == true;
+          final marketId =
+              (data['marketId'] ?? data['sellerId'] ?? '').toString();
           final myTime = _orderTime(data);
 
           return ListView(
@@ -296,6 +300,96 @@ class MarketOrderTrackingScreen extends StatelessWidget {
               if (status == 'Yolda' && data['courierLocation'] != null) ...[
                 LiveCourierMapCard(orderData: data),
                 const SizedBox(height: 12),
+              ],
+
+              // ── ⭐ TESLİM SONRASI TEK SEFERLİK DEĞERLENDİRME KARTI ──
+              if (stage == 4 && !isCancelled && marketId.isNotEmpty) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isReviewed
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isReviewed
+                          ? Colors.green.shade200
+                          : Colors.amber.shade300,
+                    ),
+                  ),
+                  child: isReviewed
+                      ? Row(
+                          children: [
+                            const Icon(CupertinoIcons.checkmark_seal_fill,
+                                color: Color(0xFF10B981), size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Bu sipariş için değerlendirmenizi yaptınız (${data['reviewRating'] ?? 5} ⭐). Teşekkürler!',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.5,
+                                    color: Color(0xFF065F46)),
+                              ),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.star_rounded,
+                                    color: Colors.amber, size: 22),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Alışverişiniz Nasıldı? Marketi Puanlayın',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'İsminizi gizleyerek veya baş harflerinizle tek seferlik yorum yapabilirsiniz. Teslimattan 1 saat sonra da hatırlatma bildirimi gönderilir.',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: Color(0xFF78350F)),
+                            ),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: () => MarketReviewSheet.show(
+                                  context,
+                                  orderId: orderId,
+                                  marketId: marketId,
+                                  marketName: storeName,
+                                  orderNumber: orderNumber,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: _brandPurple,
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12)),
+                                ),
+                                icon: const Icon(Icons.rate_review_rounded,
+                                    size: 17),
+                                label: const Text(
+                                  '⭐ Markete Yorum Yap & Puanla',
+                                  style: TextStyle(fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
               ],
 
               // ── 🏦 IBAN ÖDEME KARTI ──

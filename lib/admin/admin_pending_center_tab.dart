@@ -129,6 +129,7 @@ class AdminPendingCenterTab extends StatelessWidget {
           {
             'isMarketOwner': true,
             'marketApproved': true,
+            'marketStatus': 'approved',
             'updatedAt': FieldValue.serverTimestamp(),
           },
           SetOptions(merge: true),
@@ -235,6 +236,7 @@ class AdminPendingCenterTab extends StatelessWidget {
             ? {
                 'isMarketOwner': false,
                 'marketApproved': false,
+                'marketStatus': 'rejected',
                 'updatedAt': FieldValue.serverTimestamp(),
               }
             : {

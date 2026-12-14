@@ -37,6 +37,9 @@ import 'package:pazarcik_portal/esnaf_sistemi/lib/providers/cart.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/providers/order.dart';
 import 'package:pazarcik_portal/market_sistemi/providers/market_cart_provider.dart';
 import 'package:pazarcik_portal/market_sistemi/views/market_home_screen.dart';
+import 'package:pazarcik_portal/market_sistemi/views/market_store_screen.dart';
+import 'package:pazarcik_portal/market_sistemi/models/market_models.dart';
+import 'package:pazarcik_portal/market_sistemi/market_categories.dart';
 import 'package:pazarcik_portal/services/kible_pusulasi.dart';
 
 // Ekranlar
@@ -1942,6 +1945,8 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
           const SizedBox(height: 20),
           _buildGundemSection(isDark),
           const SizedBox(height: 20),
+          _buildMarketFirsatlarSection(isDark),
+          const SizedBox(height: 20),
           _buildEtkinliklerSection(isDark),
           const SizedBox(height: 20),
           _buildSonIlanlarSection(isDark),
@@ -3650,6 +3655,269 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildMarketFirsatlarSection(bool isDark) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('market_products')
+          .limit(40)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        final products = snapshot.data!.docs
+            .map((d) => MarketProduct.fromDoc(d))
+            .where((p) => p.isInStock)
+            .toList();
+        if (products.isEmpty) return const SizedBox.shrink();
+
+        // İndirimli ve fırsat ürünleri her zaman öncelikli sıralanır
+        products.sort((a, b) {
+          int score(MarketProduct p) {
+            int s = 0;
+            if (p.hasDiscount) s += 100 + p.discountPercent;
+            if (p.isDeal) s += 60;
+            if (p.isFeatured) s += 40;
+            return s + p.salesCount;
+          }
+
+          return score(b).compareTo(score(a));
+        });
+
+        final display = products.take(10).toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF5D3EBC), Color(0xFF7C3AED)],
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    '🛒 MARKET',
+                    style: TextStyle(
+                      color: Color(0xFFFFD300),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Market Fırsatları & Öne Çıkanlar',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w900,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _seciliIndex = 2),
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Row(
+                    children: [
+                      Text(
+                        'Tüm Marketler',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF5D3EBC),
+                        ),
+                      ),
+                      SizedBox(width: 2),
+                      Icon(CupertinoIcons.chevron_right,
+                          size: 13, color: Color(0xFF5D3EBC)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 182,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: display.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final p = display[index];
+                  final cat = findMarketCategory(p.categoryId);
+                  final tag = p.hasDiscount
+                      ? '-%${p.discountPercent} İndirim'
+                      : (p.dealLabel.isNotEmpty
+                          ? p.dealLabel
+                          : (p.isDeal ? 'Günün Fırsatı' : 'Öne Çıkan'));
+
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () async {
+                      try {
+                        final mDoc = await FirebaseFirestore.instance
+                            .collection('markets')
+                            .doc(p.marketId)
+                            .get();
+                        if (!mounted) return;
+                        if (mDoc.exists) {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MarketStoreScreen(
+                                store: MarketStore.fromDoc(mDoc),
+                                initialCategoryId: p.categoryId,
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                      } catch (_) {}
+                      if (mounted) setState(() => _seciliIndex = 2);
+                    },
+                    child: Container(
+                      width: 156,
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1A1F2B) : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: p.hasDiscount
+                              ? const Color(0xFF5D3EBC).withOpacity(0.4)
+                              : (isDark
+                                  ? Colors.white.withOpacity(0.08)
+                                  : Colors.grey.shade200),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Stack(
+                            children: [
+                              Container(
+                                height: 92,
+                                width: double.infinity,
+                                margin: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF111622)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: p.imageUrl.isNotEmpty
+                                      ? Image.network(
+                                          p.imageUrl,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, __, ___) => Center(
+                                            child: Text(cat?.emoji ?? '🛒',
+                                                style: const TextStyle(
+                                                    fontSize: 34)),
+                                          ),
+                                        )
+                                      : Center(
+                                          child: Text(cat?.emoji ?? '🛒',
+                                              style: const TextStyle(
+                                                  fontSize: 34)),
+                                        ),
+                                ),
+                              ),
+                              Positioned(
+                                top: 8,
+                                left: 8,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: p.hasDiscount
+                                        ? Colors.redAccent
+                                        : const Color(0xFF5D3EBC),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    tag,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(9, 0, 9, 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      '${p.effectivePrice.toStringAsFixed(2)} ₺',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF5D3EBC),
+                                      ),
+                                    ),
+                                    if (p.hasDiscount) ...[
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '${p.price.toStringAsFixed(0)}₺',
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          decoration:
+                                              TextDecoration.lineThrough,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  p.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.2,
+                                    color: isDark
+                                        ? Colors.white
+                                        : const Color(0xFF1E293B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
