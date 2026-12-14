@@ -650,5 +650,12 @@ service cloud.firestore {
         !exists(/databases/$(database)/documents/instagram_ad_contracts/$(contractCode));
       allow update, delete: if isAdmin();
     }
+
+    // ── Ortak Doğrulanmış Market Barkod Kataloğu ────────────────────────────
+    match /barcode_catalog/{barcode} {
+      allow read: if true;
+      allow create, update: if signedIn();
+      allow delete: if isAdmin();
+    }
   }
 }

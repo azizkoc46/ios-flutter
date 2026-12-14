@@ -1467,6 +1467,9 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
   bool _uploadingImage = false;
   bool _saving = false;
   String? _aiBadge;
+  double _aiConfidence = 0.0;
+  List<CategorySuggestion> _aiAlternatives = const [];
+  List<String> _candidateImages = const [];
 
   @override
   void initState() {
@@ -1528,6 +1531,9 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
     setState(() {
       _lookingUp = true;
       _aiBadge = null;
+      _aiAlternatives = const [];
+      _candidateImages = const [];
+      _aiConfidence = 0.0;
     });
     final res = await BarcodeAiService.instance.lookupBarcode(code);
     if (!mounted) return;
@@ -1535,7 +1541,11 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
       _lookingUp = false;
       if (res.name.isNotEmpty) _nameCtrl.text = res.name;
       if (res.brand.isNotEmpty) _brandCtrl.text = res.brand;
-      if (res.imageUrl.isNotEmpty) _imageUrlCtrl.text = res.imageUrl;
+      if (res.imageUrl.isNotEmpty) {
+        _imageUrlCtrl.text = res.imageUrl;
+      } else {
+        _imageUrlCtrl.clear();
+      }
       if (res.description.isNotEmpty) _descCtrl.text = res.description;
       final cat = findMarketCategory(res.categoryId);
       if (cat != null) {
@@ -1547,16 +1557,23 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
       if (kMarketUnits.contains(res.unitType)) _unitType = res.unitType;
       _unitQtyCtrl.text = res.unitQuantity;
       _isAlcohol = res.isAlcohol;
+      _aiConfidence = res.confidence;
+      _aiAlternatives = res.alternatives;
+      _candidateImages = res.candidateImages;
+      final confPct = (res.confidence * 100).round();
       _aiBadge = res.found
-          ? '✨ ${res.source} ile ürün tanındı!'
-          : 'ℹ️ Barkod okundu (${res.source}). Ürün adını manuel yazabilirsiniz.';
+          ? '✨ ${res.source} ile tanındı${confPct > 0 ? ' • %$confPct eşleşme' : ''}'
+          : 'ℹ️ Barkod okundu (${res.source}). Ürün adını yazıp AI butonuna dokunabilirsiniz.';
     });
   }
 
   void _autoClassifyWithAi() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
-    final res = BarcodeAiService.instance.classifyProductByText(name);
+    final res = BarcodeAiService.instance.classifyProductByText(
+      name,
+      brandHint: _brandCtrl.text.trim(),
+    );
     setState(() {
       final cat = findMarketCategory(res.categoryId);
       if (cat != null) {
@@ -1568,9 +1585,12 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
       if (kMarketUnits.contains(res.unitType)) _unitType = res.unitType;
       _unitQtyCtrl.text = res.unitQuantity;
       _isAlcohol = res.isAlcohol;
+      _aiConfidence = res.confidence;
+      _aiAlternatives = res.alternatives;
       if (_descCtrl.text.trim().isEmpty) _descCtrl.text = res.description;
+      final confPct = (res.confidence * 100).round();
       _aiBadge =
-          '🤖 AI Kategoriledi: ${cat?.name ?? ''} • $_subCategory (${res.unitQuantity} ${shortUnitLabel(res.unitType)})';
+          '🤖 AI Kategoriledi (%$confPct): ${cat?.name ?? ''} • $_subCategory (${res.unitQuantity} ${shortUnitLabel(res.unitType)})';
     });
   }
 
@@ -1729,6 +1749,23 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
         } catch (_) {}
       }
 
+      // 🧠 Ortak Pazarcık Doğrulanmış Barkod Kataloğunu Güncelle (bir sonraki taramada %100 doğru gelsin!)
+      final savedBarcode = _barcodeCtrl.text.trim();
+      if (savedBarcode.length >= 6) {
+        await BarcodeAiService.instance.saveVerifiedBarcode(
+          barcode: savedBarcode,
+          name: name,
+          brand: _brandCtrl.text.trim(),
+          categoryId: _categoryId,
+          subCategory: _subCategory,
+          unitType: _unitType,
+          unitQuantity:
+              _unitQtyCtrl.text.trim().isEmpty ? '1' : _unitQtyCtrl.text.trim(),
+          imageUrl: _imageUrlCtrl.text.trim(),
+          isAlcohol: _isAlcohol || _subCategory.toLowerCase().contains('alkol'),
+        );
+      }
+
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1818,17 +1855,93 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
                     ),
                   if (_aiBadge != null)
                     Container(
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(12),
                       margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF3E8FF),
-                        borderRadius: BorderRadius.circular(12),
+                        color: _aiConfidence >= 0.85
+                            ? const Color(0xFFECFDF5)
+                            : const Color(0xFFF3E8FF),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _aiConfidence >= 0.85
+                              ? const Color(0xFFA7F3D0)
+                              : const Color(0xFFDDD6FE),
+                        ),
                       ),
-                      child: Text(_aiBadge!,
-                          style: const TextStyle(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _aiBadge!,
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: _brandPurple)),
+                              color: _aiConfidence >= 0.85
+                                  ? const Color(0xFF065F46)
+                                  : _brandPurple,
+                            ),
+                          ),
+                          if (_aiAlternatives.length > 1) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Hızlı Kategori Seçimi (Tek dokunuşla değiştirin):',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.black54),
+                            ),
+                            const SizedBox(height: 5),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _aiAlternatives.map((alt) {
+                                final isCurrent =
+                                    alt.categoryId == _categoryId &&
+                                        alt.subCategory == _subCategory;
+                                return GestureDetector(
+                                  onTap: () {
+                                    final c =
+                                        findMarketCategory(alt.categoryId);
+                                    if (c == null) return;
+                                    setState(() {
+                                      _categoryId = c.id;
+                                      _subCategory = c.subCategories
+                                              .contains(alt.subCategory)
+                                          ? alt.subCategory
+                                          : c.subCategories.first;
+                                    });
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: isCurrent
+                                          ? _brandPurple
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(9),
+                                      border: Border.all(
+                                        color: isCurrent
+                                            ? _brandPurple
+                                            : Colors.black12,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      alt.displayLabel,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isCurrent
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
 
                   // Barkod Satırı
@@ -2013,30 +2126,102 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Ürün Resmi Yükleme (Galeri / Kamera / URL)
-                  Text('ÜRÜN FOTOĞRAFI',
-                      style: GoogleFonts.inter(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.black54)),
+                  // Ürün Resmi Yükleme & Ön-Yüz Aday Görsel Seçici (Galeri / Kamera / Kaldır)
+                  Row(
+                    children: [
+                      Text('ÜRÜN FOTOĞRAFI',
+                          style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.black54)),
+                      const Spacer(),
+                      if (_imageUrlCtrl.text.trim().isNotEmpty)
+                        GestureDetector(
+                          onTap: () => setState(() => _imageUrlCtrl.clear()),
+                          child: const Text(
+                            '❌ Görseli Kaldır',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.redAccent,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
+                  if (_candidateImages.length > 1) ...[
+                    const Text(
+                      'Bulunan Ürün Görselleri (En uygun olanı seçin):',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black54),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 68,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _candidateImages.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final u = _candidateImages[idx];
+                          final active = _imageUrlCtrl.text.trim() == u;
+                          return GestureDetector(
+                            onTap: () => setState(() => _imageUrlCtrl.text = u),
+                            child: Container(
+                              width: 68,
+                              height: 68,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: active
+                                      ? _brandPurple
+                                      : Colors.grey.shade300,
+                                  width: active ? 2.4 : 1,
+                                ),
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.network(
+                                  u,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      const Icon(CupertinoIcons.photo),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Row(
                     children: [
                       if (_imageUrlCtrl.text.trim().isNotEmpty)
                         Container(
-                          width: 58,
-                          height: 58,
+                          width: 64,
+                          height: 64,
                           margin: const EdgeInsets.only(right: 10),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: Colors.grey.shade300),
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Image.network(_imageUrlCtrl.text.trim(),
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    const Icon(CupertinoIcons.photo)),
+                            borderRadius: BorderRadius.circular(13),
+                            child: Image.network(
+                              _imageUrlCtrl.text.trim(),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Center(
+                                child: Icon(
+                                  CupertinoIcons.exclamationmark_triangle,
+                                  color: Colors.orange,
+                                  size: 22,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       Expanded(
