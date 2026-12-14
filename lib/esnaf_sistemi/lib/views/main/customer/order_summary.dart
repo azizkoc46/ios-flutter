@@ -11,6 +11,8 @@ import '../../../utils/delivery_neighborhoods.dart';
 import '../../../utils/store_availability.dart';
 import 'package:pazarcik_portal/admin/admin_notification_service.dart';
 import 'package:pazarcik_portal/auth/auth.dart';
+import 'package:pazarcik_portal/auth/phone_otp_page.dart';
+import 'package:pazarcik_portal/core/order_legal_contract.dart';
 
 // Tema Renkleri
 const Color trendyolOrange = Color(0xfff27a1a);
@@ -40,6 +42,8 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
 
   bool isLoading = false;
   bool _isSubmitting = false; // FIX: çift sipariş gönderme koruması
+  bool _checkingPhone = true;
+  VerifiedPhoneResult? _phoneStatus;
   List<String> storeNeighborhoods = [];
 
   @override
@@ -52,7 +56,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     setState(() => isLoading = true);
     await _fetchStoreNeighborhoods();
     await _fetchSavedData();
-    setState(() => isLoading = false);
+    if (mounted) setState(() => isLoading = false);
   }
 
   Future<void> _fetchStoreNeighborhoods() async {
@@ -83,15 +87,25 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
   }
 
   Future<void> _fetchSavedData() async {
-    if (userId.isEmpty) return;
+    if (userId.isEmpty) {
+      if (mounted) setState(() => _checkingPhone = false);
+      return;
+    }
+    final phoneStatus = await OrderLegalService.checkPhoneVerification();
     var userDoc = await FirebaseFirestore.instance
         .collection('customers')
         .doc(userId)
         .get();
-    if (userDoc.exists) {
-      var data = userDoc.data() as Map<String, dynamic>;
-      setState(() {
-        _phoneController.text = data['phone'] ?? "";
+    if (!mounted) return;
+    setState(() {
+      _phoneStatus = phoneStatus;
+      _checkingPhone = false;
+      if (userDoc.exists) {
+        var data = userDoc.data() as Map<String, dynamic>;
+        _phoneController.text =
+            (phoneStatus.isVerified && phoneStatus.phoneNumber.isNotEmpty)
+                ? phoneStatus.phoneNumber
+                : (data['phone'] ?? "");
         if (data['savedAddress'] != null) {
           var addr = data['savedAddress'];
           String savedM = addr['mahalle'] ?? "";
@@ -100,8 +114,30 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
           }
         }
         _addressDescController.text = data['savedAddress']?['tarif'] ?? "";
-      });
-    }
+      } else if (phoneStatus.isVerified) {
+        _phoneController.text = phoneStatus.phoneNumber;
+      }
+    });
+  }
+
+  Future<void> _openPhoneVerification() async {
+    await Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => const PhoneOtpPage(verifyOnly: true),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _checkingPhone = true);
+    final updated = await OrderLegalService.checkPhoneVerification();
+    if (!mounted) return;
+    setState(() {
+      _phoneStatus = updated;
+      _checkingPhone = false;
+      if (updated.isVerified && updated.phoneNumber.isNotEmpty) {
+        _phoneController.text = updated.phoneNumber;
+      }
+    });
   }
 
   // Bildirim Cloud Function kuyruğu üzerinden gönderilir (güvenli)
@@ -122,7 +158,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     }
   }
 
-  // FIX: Çift sipariş gönderme koruması
+  // FIX: Çift sipariş gönderme koruması + Zorunlu Telefon Doğrulaması + Her Siparişte Yasal Sözleşme
   Future<void> _handleOrderConfirmation() async {
     if (_isSubmitting || isLoading) return;
     if (userId.isEmpty) {
@@ -133,10 +169,24 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       return;
     }
 
-    if (selectedMahalle == null ||
-        _addressDescController.text.isEmpty ||
-        _phoneController.text.isEmpty) {
-      _showErrorSnackBar("Lütfen teslimat bilgilerini eksiksiz doldurun.");
+    if (selectedMahalle == null || _addressDescController.text.trim().isEmpty) {
+      _showErrorSnackBar(
+          "Lütfen teslimat mahallesi ve adres tarifini eksiksiz doldurun.");
+      return;
+    }
+
+    // 1) ZORUNLU SMS ONAYLI TELEFON KONTROLÜ
+    final verifiedStatus = await OrderLegalService.ensureVerifiedPhone(context);
+    if (!mounted) return;
+    setState(() {
+      _phoneStatus = verifiedStatus;
+      if (verifiedStatus.isVerified && verifiedStatus.phoneNumber.isNotEmpty) {
+        _phoneController.text = verifiedStatus.phoneNumber;
+      }
+    });
+    if (!verifiedStatus.isVerified) {
+      _showErrorSnackBar(
+          "Sipariş verebilmek için telefon numaranızın SMS ile doğrulanmış olması zorunludur.");
       return;
     }
 
@@ -168,27 +218,54 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
           .doc(userId)
           .get();
       String customerName =
-          userDoc.data()?['fullname'] ?? 'Pazarcık Portal Kullanıcısı';
+          userDoc.data()?['fullname'] ?? verifiedStatus.fullName;
 
-      // 1. Kullanıcı Bilgilerini Güncelle
+      // 2) HER SİPARİŞTE ZORUNLU OKUMA TAKİPLİ YASAL SÖZLEŞME POP-UP
+      if (mounted) setState(() => isLoading = false);
+      final fullAddress =
+          "$selectedMahalle Mah. - ${_addressDescController.text.trim()}";
+      final acceptance = await OrderLegalService.showContractPopup(
+        context,
+        orderType: 'yemek',
+        buyerUid: userId,
+        buyerName: customerName,
+        buyerEmail: verifiedStatus.email,
+        verifiedPhoneNumber: verifiedStatus.phoneNumber,
+        deliveryAddress: fullAddress,
+        sellerId: vendorId,
+        sellerName:
+            storeName.isNotEmpty ? storeName : 'Pazarcık Esnaf İşletmesi',
+        paymentMethod: 'Kapıda Ödeme (Nakit / Kart)',
+        totalAmount: widget.totalAmount,
+        itemLines: widget.cartItems
+            .map((e) =>
+                '${e.quantity}x ${e.prodName} - ₺${e.totalPrice.toStringAsFixed(2)}')
+            .toList(),
+      );
+      if (acceptance == null || !mounted) {
+        return;
+      }
+      setState(() => isLoading = true);
+
+      // 3. Kullanıcı Bilgilerini Güncelle
       await FirebaseFirestore.instance.collection('customers').doc(userId).set({
-        'phone': _phoneController.text.trim(),
+        'phone': verifiedStatus.phoneNumber,
         'savedAddress': {
           'mahalle': selectedMahalle,
           'tarif': _addressDescController.text.trim(),
         }
       }, SetOptions(merge: true));
 
-      // 2. Siparişi Orders Koleksiyonuna Kaydet
+      // 4. Siparişi Orders Koleksiyonuna Kaydet
       var newOrderRef = FirebaseFirestore.instance.collection('orders').doc();
 
       await newOrderRef.set({
         'orderId': newOrderRef.id,
+        'orderType': 'yemek',
         'customerId': userId,
         'customerName': customerName,
-        'customerPhone': _phoneController.text.trim(),
-        'deliveryAddress':
-            "$selectedMahalle Mah. - ${_addressDescController.text.trim()}",
+        'customerPhone': verifiedStatus.phoneNumber,
+        'deliveryAddress': fullAddress,
         'orderNote': _orderNoteController.text.trim(),
         'sellerId': vendorId,
         if (storeName.isNotEmpty) 'restaurantName': storeName,
@@ -199,7 +276,14 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         'updatedAt': FieldValue.serverTimestamp(),
         'status': 'Onay Bekliyor',
         'items': widget.cartItems.map((e) => e.toJson()).toList(),
+        ...acceptance.toOrderFields(),
       });
+
+      // Kalıcı yasal sözleşme delil arşivine kaydet
+      await OrderLegalService.archiveContract(
+        orderId: newOrderRef.id,
+        acceptance: acceptance,
+      );
 
       final dealBatch = FirebaseFirestore.instance.batch();
       var hasDealCounterUpdate = false;
@@ -216,7 +300,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         await dealBatch.commit();
       }
 
-      // 3. ESNAF PANELİNE UYGULAMA İÇİ BİLDİRİM DÜŞÜR
+      // 5. ESNAF PANELİNE UYGULAMA İÇİ BİLDİRİM DÜŞÜR
       await FirebaseFirestore.instance.collection('notifications').add({
         'to': vendorId,
         'title': 'Yeni Sipariş! 🛍️',
@@ -228,7 +312,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         'orderId': newOrderRef.id,
       });
 
-      // 🔥 4. SENİN YENİ MOTORUNLA ESNAFIN TELEFONUNU ZİL SESİYLE ÇALDIR!
+      // 6. ESNAFIN TELEFONUNU BİLDİRİMLE UYAR
       await _sendOrderPushNotification(
           vendorId, customerName, widget.totalAmount);
 
@@ -246,16 +330,15 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         },
       );
 
-      // 5. Sepeti Temizle ve Başarı Diyaloğunu Göster
+      // 7. Sepeti Temizle ve Başarı Diyaloğunu Göster
+      if (!mounted) return;
       Provider.of<CartData>(context, listen: false).clearCart();
 
-      if (mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => _buildSuccessDialog(context),
-        );
-      }
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => _buildSuccessDialog(context),
+      );
     } catch (e) {
       _showErrorSnackBar("Sipariş sırasında bir hata oluştu: $e");
     } finally {
@@ -265,6 +348,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
   }
 
   void _showErrorSnackBar(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
           content: Text(msg),
@@ -299,12 +383,22 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _sectionHeader("Teslimat Bilgileri"),
-                  const SizedBox(height: 15),
+                  const SizedBox(height: 12),
+                  CheckoutPhoneStatusBanner(
+                    isLoading: _checkingPhone,
+                    status: _phoneStatus,
+                    onVerifyPressed: _openPhoneVerification,
+                  ),
+                  const SizedBox(height: 12),
                   _buildModernField(
-                      _phoneController,
-                      "Telefon Numarası",
-                      CupertinoIcons.device_phone_portrait,
-                      TextInputType.phone),
+                    _phoneController,
+                    _phoneStatus?.isVerified == true
+                        ? "Onaylı Telefon Numarası"
+                        : "Telefon Numarası (Doğrulama Gerekli)",
+                    CupertinoIcons.device_phone_portrait,
+                    TextInputType.phone,
+                    readOnly: _phoneStatus?.isVerified == true,
+                  ),
                   const SizedBox(height: 12),
                   _buildMahalleDropdown(),
                   const SizedBox(height: 12),
@@ -338,10 +432,10 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
 
   Widget _buildModernField(TextEditingController controller, String hint,
       IconData icon, TextInputType type,
-      {int maxLines = 1}) {
+      {int maxLines = 1, bool readOnly = false}) {
     return Container(
       decoration: BoxDecoration(
-          color: Colors.white,
+          color: readOnly ? const Color(0xFFECFDF5) : Colors.white,
           borderRadius: BorderRadius.circular(15),
           boxShadow: [
             BoxShadow(
@@ -351,6 +445,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         controller: controller,
         keyboardType: type,
         maxLines: maxLines,
+        readOnly: readOnly,
         style: GoogleFonts.inter(fontSize: 14),
         decoration: InputDecoration(
           hintText: hint,
@@ -359,7 +454,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
               borderRadius: BorderRadius.circular(15),
               borderSide: BorderSide.none),
           filled: true,
-          fillColor: Colors.white,
+          fillColor: readOnly ? const Color(0xFFECFDF5) : Colors.white,
           contentPadding: const EdgeInsets.all(16),
         ),
       ),

@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../auth/phone_otp_page.dart';
+import '../../core/order_legal_contract.dart';
 import '../models/market_models.dart';
 import '../providers/market_cart_provider.dart';
 import '../services/barcode_ai_service.dart';
@@ -38,6 +40,8 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
   String _selectedNeighborhood = 'Ahmet Bozdağ Mahallesi';
   String _paymentMethod = 'Kapıda Nakit';
   bool _submitting = false;
+  bool _checkingPhone = true;
+  VerifiedPhoneResult? _phoneStatus;
   late final String _personalOrderCode;
 
   static const _neighborhoods = [
@@ -64,22 +68,30 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
 
   Future<void> _prefillCustomer() async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) {
+      if (mounted) setState(() => _checkingPhone = false);
+      return;
+    }
     _nameCtrl.text = user.displayName ?? '';
     _phoneCtrl.text = user.phoneNumber ?? '';
     try {
+      final phoneStatus = await OrderLegalService.checkPhoneVerification();
       final doc = await FirebaseFirestore.instance
           .collection('customers')
           .doc(user.uid)
           .get();
-      if (!mounted || !doc.exists) return;
-      final d = doc.data()!;
+      if (!mounted) return;
+      final d = doc.data() ?? const <String, dynamic>{};
       setState(() {
+        _phoneStatus = phoneStatus;
+        _checkingPhone = false;
         if (_nameCtrl.text.trim().isEmpty) {
           _nameCtrl.text =
               (d['fullname'] ?? d['fullName'] ?? d['name'] ?? '').toString();
         }
-        if (_phoneCtrl.text.trim().isEmpty) {
+        if (phoneStatus.isVerified && phoneStatus.phoneNumber.isNotEmpty) {
+          _phoneCtrl.text = phoneStatus.phoneNumber;
+        } else if (_phoneCtrl.text.trim().isEmpty) {
           _phoneCtrl.text = (d['phone'] ?? d['phoneNumber'] ?? '').toString();
         }
         final savedAddr = (d['address'] ?? d['openAddress'] ?? '').toString();
@@ -89,7 +101,29 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
           _selectedNeighborhood = savedHood;
         }
       });
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _checkingPhone = false);
+    }
+  }
+
+  Future<void> _openPhoneVerification() async {
+    await Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => const PhoneOtpPage(verifyOnly: true),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _checkingPhone = true);
+    final updated = await OrderLegalService.checkPhoneVerification();
+    if (!mounted) return;
+    setState(() {
+      _phoneStatus = updated;
+      _checkingPhone = false;
+      if (updated.isVerified && updated.phoneNumber.isNotEmpty) {
+        _phoneCtrl.text = updated.phoneNumber;
+      }
+    });
   }
 
   @override
@@ -142,17 +176,59 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     }
 
     if (_nameCtrl.text.trim().length < 2 ||
-        _phoneCtrl.text.trim().length < 7 ||
         _addressCtrl.text.trim().length < 5) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Lütfen ad soyad, telefon ve açık adres bilgilerinizi eksiksiz girin.'),
+          content: Text('Lütfen ad soyad ve açık adres bilgilerinizi eksiksiz girin.'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
+
+    // 1) ZORUNLU SMS ONAYLI TELEFON KONTROLÜ
+    final verifiedStatus = await OrderLegalService.ensureVerifiedPhone(context);
+    if (!mounted) return;
+    setState(() {
+      _phoneStatus = verifiedStatus;
+      if (verifiedStatus.isVerified && verifiedStatus.phoneNumber.isNotEmpty) {
+        _phoneCtrl.text = verifiedStatus.phoneNumber;
+      }
+    });
+    if (!verifiedStatus.isVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Sipariş verebilmek için telefon numaranızın SMS ile doğrulanmış olması zorunludur.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    // 2) HER SİPARİŞTE ZORUNLU OKUMA TAKİPLİ YASAL SÖZLEŞME POP-UP
+    final fullAddress = '$_selectedNeighborhood, ${_addressCtrl.text.trim()}';
+    final acceptance = await OrderLegalService.showContractPopup(
+      context,
+      orderType: 'market',
+      buyerUid: user.uid,
+      buyerName: _nameCtrl.text.trim(),
+      buyerEmail: verifiedStatus.email,
+      verifiedPhoneNumber: verifiedStatus.phoneNumber,
+      deliveryAddress: fullAddress,
+      sellerId: store.ownerId,
+      sellerName: store.name,
+      paymentMethod: _paymentMethod,
+      totalAmount: cart.total,
+      itemLines: cart.itemList
+          .map((item) =>
+              '${item.quantity}x ${item.product.name} (${item.product.formattedUnit}) - ₺${item.lineTotal.toStringAsFixed(2)}')
+          .toList(),
+      orderCode: _personalOrderCode,
+    );
+    if (acceptance == null || !mounted) return;
 
     setState(() => _submitting = true);
 
@@ -182,10 +258,9 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         'customerId': user.uid,
         'userId': user.uid,
         'customerName': _nameCtrl.text.trim(),
-        'customerPhone': _phoneCtrl.text.trim(),
+        'customerPhone': verifiedStatus.phoneNumber,
         'neighborhood': _selectedNeighborhood,
-        'deliveryAddress':
-            '$_selectedNeighborhood, ${_addressCtrl.text.trim()}',
+        'deliveryAddress': fullAddress,
         'orderNote': _noteCtrl.text.trim(),
         'paymentMethod': _paymentMethod,
         'ibanInfo': _paymentMethod == 'IBAN / Havale'
@@ -207,11 +282,19 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         'orderDate': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
         'lastUpdate': FieldValue.serverTimestamp(),
+        ...acceptance.toOrderFields(),
       };
 
       final docRef = await FirebaseFirestore.instance
           .collection('orders')
           .add(orderData);
+
+      // Kalıcı yasal sözleşme delil arşivine kaydet
+      await OrderLegalService.archiveContract(
+        orderId: docRef.id,
+        acceptance: acceptance,
+        orderNumber: _personalOrderCode,
+      );
 
       // Market esnafına anlık bildirim bırak
       try {
@@ -600,12 +683,24 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                       title: 'Teslimat Bilgileri',
                       child: Column(
                         children: [
+                          CheckoutPhoneStatusBanner(
+                            isLoading: _checkingPhone,
+                            status: _phoneStatus,
+                            onVerifyPressed: _openPhoneVerification,
+                          ),
+                          const SizedBox(height: 10),
                           _inputField(_nameCtrl, 'Adınız Soyadınız',
                               CupertinoIcons.person),
                           const SizedBox(height: 10),
-                          _inputField(_phoneCtrl, 'Telefon Numaranız',
-                              CupertinoIcons.phone,
-                              keyboardType: TextInputType.phone),
+                          _inputField(
+                            _phoneCtrl,
+                            _phoneStatus?.isVerified == true
+                                ? 'Onaylı Telefon Numaranız'
+                                : 'Telefon Numaranız (Doğrulama Gerekli)',
+                            CupertinoIcons.phone,
+                            keyboardType: TextInputType.phone,
+                            readOnly: _phoneStatus?.isVerified == true,
+                          ),
                           const SizedBox(height: 10),
                           DropdownButtonFormField<String>(
                             value: _selectedNeighborhood,
@@ -865,16 +960,18 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     IconData icon, {
     TextInputType? keyboardType,
     int maxLines = 1,
+    bool readOnly = false,
   }) {
     return TextField(
       controller: ctrl,
       keyboardType: keyboardType,
       maxLines: maxLines,
+      readOnly: readOnly,
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon, size: 18),
         filled: true,
-        fillColor: const Color(0xFFF8FAFC),
+        fillColor: readOnly ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: Colors.grey.shade300),
