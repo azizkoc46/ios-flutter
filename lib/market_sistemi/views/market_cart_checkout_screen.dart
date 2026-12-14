@@ -22,7 +22,9 @@ import 'market_order_tracking_screen.dart';
 /// - IBAN seçildiğinde esnafın Banka, Ad Soyad ve IBAN bilgisi + Kişiye Özel Sipariş Kodu anında gösterilir
 /// - Sipariş öncesi marketin canlı sırası gösterilir ("Tahmini Sıranız: #2")
 class MarketCartCheckoutScreen extends StatefulWidget {
-  const MarketCartCheckoutScreen({super.key});
+  final VoidCallback? onBrowseMarkets;
+
+  const MarketCartCheckoutScreen({super.key, this.onBrowseMarkets});
 
   @override
   State<MarketCartCheckoutScreen> createState() =>
@@ -478,12 +480,21 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
       cart.clear();
 
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        CupertinoPageRoute(
-          builder: (_) => MarketOrderTrackingScreen(orderId: docRef.id),
-        ),
-      );
+      if (widget.onBrowseMarkets != null) {
+        Navigator.push(
+          context,
+          CupertinoPageRoute(
+            builder: (_) => MarketOrderTrackingScreen(orderId: docRef.id),
+          ),
+        );
+      } else {
+        Navigator.pushReplacement(
+          context,
+          CupertinoPageRoute(
+            builder: (_) => MarketOrderTrackingScreen(orderId: docRef.id),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -504,10 +515,13 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     final cart = context.watch<MarketCartProvider>();
     final store = cart.activeStore;
 
+    final isEmbedded = widget.onBrowseMarkets != null;
+
     if (store == null || cart.isEmpty) {
       return Scaffold(
         backgroundColor: const Color(0xFFF5F6FA),
         appBar: AppBar(
+          automaticallyImplyLeading: !isEmbedded,
           title: const Text('Market Sepetim',
               style: TextStyle(fontWeight: FontWeight.w900)),
           backgroundColor: Colors.white,
@@ -525,7 +539,13 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                       fontSize: 16, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
               ElevatedButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: () {
+                  if (widget.onBrowseMarkets != null) {
+                    widget.onBrowseMarkets!();
+                  } else if (Navigator.canPop(context)) {
+                    Navigator.pop(context);
+                  }
+                },
                 style: ElevatedButton.styleFrom(
                     backgroundColor: _brandPurple,
                     foregroundColor: Colors.white),
@@ -551,6 +571,7 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F6FA),
       appBar: AppBar(
+        automaticallyImplyLeading: !isEmbedded,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

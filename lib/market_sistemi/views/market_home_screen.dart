@@ -1,11 +1,14 @@
 // ignore_for_file: deprecated_member_use
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:convex_bottom_bar/convex_bottom_bar.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import '../../main.dart';
+import '../../profil/profile.dart';
 import '../market_categories.dart';
 import '../models/market_models.dart';
 import '../providers/market_cart_provider.dart';
@@ -34,6 +37,30 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
   String? _selectedCategoryFilter;
+  int _bottomNavIndex = 0; // 0: Market, 1: Sepet, 2: Ana Sayfa, 3: Siparişler, 4: Profil
+
+  void _returnToPortalHome() {
+    if (widget.onReturnToPortal != null) {
+      widget.onReturnToPortal!();
+      return;
+    }
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
+    Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (context) => const PazarcikAnaEkran()),
+      (route) => false,
+    );
+  }
+
+  void _onBottomTabSelected(int index) {
+    if (index == 2) {
+      _returnToPortalHome();
+      return;
+    }
+    setState(() => _bottomNavIndex = index);
+  }
 
   @override
   void dispose() {
@@ -105,12 +132,224 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cart = context.watch<MarketCartProvider>();
 
+    Widget activeBody;
+    switch (_bottomNavIndex) {
+      case 1:
+        activeBody = MarketCartCheckoutScreen(
+          onBrowseMarkets: () => setState(() => _bottomNavIndex = 0),
+        );
+        break;
+      case 3:
+        activeBody = _MarketOrdersTabView(
+          isDark: isDark,
+          onBrowseMarkets: () => setState(() => _bottomNavIndex = 0),
+        );
+        break;
+      case 4:
+        activeBody = const ProfileScreen();
+        break;
+      default:
+        activeBody = Stack(
+          children: [
+            _buildMarketFeed(isDark, cart),
+            if (!cart.isEmpty)
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 14,
+                child: _buildFloatingMiniCartBar(cart),
+              ),
+          ],
+        );
+        break;
+    }
+
     return Scaffold(
       backgroundColor:
           isDark ? const Color(0xFF0B0F19) : const Color(0xFFF5F6FA),
-      body: CustomScrollView(
-        physics: const BouncingScrollPhysics(),
-        slivers: [
+      body: activeBody,
+      bottomNavigationBar: ConvexAppBar(
+        key: ValueKey('market_nav_${_bottomNavIndex}_${cart.totalItemCount}'),
+        backgroundColor: isDark ? const Color(0xFF131B2E) : Colors.white,
+        activeColor: _brandPurple,
+        color: isDark ? Colors.white54 : Colors.grey.shade500,
+        initialActiveIndex: _bottomNavIndex,
+        elevation: 15,
+        height: 65,
+        top: -25,
+        curveSize: 85,
+        style: TabStyle.fixedCircle,
+        items: [
+          const TabItem(
+            icon: Icons.local_grocery_store_rounded,
+            title: 'Market',
+          ),
+          TabItem(
+            icon: Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Icons.shopping_bag_rounded,
+                  color: _bottomNavIndex == 1
+                      ? _brandPurple
+                      : (isDark ? Colors.white54 : Colors.grey.shade500),
+                ),
+                if (!cart.isEmpty)
+                  Positioned(
+                    right: -8,
+                    top: -6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: _accentYellow,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _brandPurple, width: 1.2),
+                      ),
+                      child: Text(
+                        '${cart.totalItemCount}',
+                        style: const TextStyle(
+                          color: _brandPurple,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            title: 'Sepet',
+          ),
+          // Merkezdeki Ana Sayfa Dönüş Butonu (Yemek sistemiyle aynı ergonomi)
+          TabItem(
+            icon: Container(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [_brandPurple, _brandViolet],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: _brandPurple.withOpacity(0.45),
+                    blurRadius: 10,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: const Center(
+                child: Icon(
+                  Icons.home_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+            ),
+            title: 'Ana Sayfa',
+          ),
+          const TabItem(
+            icon: Icons.receipt_long_rounded,
+            title: 'Siparişler',
+          ),
+          const TabItem(
+            icon: Icons.person_rounded,
+            title: 'Profil',
+          ),
+        ],
+        onTap: _onBottomTabSelected,
+      ),
+    );
+  }
+
+  Widget _buildFloatingMiniCartBar(MarketCartProvider cart) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => setState(() => _bottomNavIndex = 1),
+        child: Container(
+          height: 54,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [_brandPurple, _brandViolet],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(
+                color: _brandPurple.withOpacity(0.38),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _accentYellow,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${cart.totalItemCount}',
+                  style: const TextStyle(
+                    color: _brandPurple,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sepete Git',
+                      style: GoogleFonts.inter(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 14,
+                      ),
+                    ),
+                    if (cart.activeStore != null)
+                      Text(
+                        cart.activeStore!.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 10.5),
+                      ),
+                  ],
+                ),
+              ),
+              Text(
+                '${cart.total.toStringAsFixed(2)} ₺',
+                style: GoogleFonts.inter(
+                  color: _accentYellow,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 15.5,
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(CupertinoIcons.chevron_right,
+                  color: Colors.white, size: 17),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMarketFeed(bool isDark, MarketCartProvider cart) {
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(),
+      slivers: [
           // ── Getir/Yemeksepeti Market Hero Header ──
           SliverToBoxAdapter(
             child: Container(
@@ -559,7 +798,8 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
               }
 
               return SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 100),
+                padding: EdgeInsets.fromLTRB(
+                    14, 0, 14, cart.isEmpty ? 40 : 96),
                 sliver: SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, index) => _MarketStoreCard(
@@ -574,102 +814,7 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
             },
           ),
         ],
-      ),
-
-      // ── Aktif Sepet Çubuğu ──
-      bottomNavigationBar: !cart.isEmpty
-          ? SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      CupertinoPageRoute(
-                        builder: (_) => const MarketCartCheckoutScreen(),
-                      ),
-                    );
-                  },
-                  child: Container(
-                    height: 54,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [_brandPurple, _brandViolet],
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _brandPurple.withOpacity(0.35),
-                          blurRadius: 14,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: _accentYellow,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${cart.totalItemCount}',
-                            style: const TextStyle(
-                              color: _brandPurple,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Sepete Git',
-                                style: GoogleFonts.inter(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              if (cart.activeStore != null)
-                                Text(
-                                  cart.activeStore!.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Colors.white70, fontSize: 10.5),
-                                ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${cart.total.toStringAsFixed(2)} ₺',
-                          style: GoogleFonts.inter(
-                            color: _accentYellow,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 15.5,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(CupertinoIcons.chevron_right,
-                            color: Colors.white, size: 17),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : null,
-    );
+      );
   }
 
   Widget _buildPendingReviewPrompt() {
@@ -1239,25 +1384,20 @@ class _MarketStoreCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // Canlı Sipariş Sırası Rozeti
+                  // Canlı Sipariş Sırası Rozeti (KVKK uyumlu: markets.activeQueueIds)
                   Positioned(
                     top: 10,
                     right: 10,
-                    child: StreamBuilder<QuerySnapshot>(
+                    child: StreamBuilder<DocumentSnapshot>(
                       stream: FirebaseFirestore.instance
-                          .collection('orders')
-                          .where('sellerId', isEqualTo: store.ownerId)
-                          .limit(40)
+                          .collection('markets')
+                          .doc(store.id)
                           .snapshots(),
                       builder: (context, snap) {
-                        final activeCount = (snap.data?.docs ?? []).where((d) {
-                          final m = d.data() as Map<String, dynamic>;
-                          if (m['orderType'] != 'market') return false;
-                          final st = (m['status'] ?? '').toString();
-                          return st == 'Onay Bekliyor' ||
-                              st == 'Sipariş Onaylandı' ||
-                              st == 'Hazırlanıyor';
-                        }).length;
+                        final m =
+                            snap.data?.data() as Map<String, dynamic>? ?? {};
+                        final q = m['activeQueueIds'];
+                        final activeCount = q is List ? q.length : 0;
                         return Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
@@ -1641,6 +1781,291 @@ class _MarketMyOrdersSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// Market Alt Barı → "Siparişler" Sekmesi (Aktif & Geçmiş Market Siparişleri)
+class _MarketOrdersTabView extends StatelessWidget {
+  final bool isDark;
+  final VoidCallback onBrowseMarkets;
+
+  const _MarketOrdersTabView({
+    required this.isDark,
+    required this.onBrowseMarkets,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final bg = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF5F6FA);
+    final cardBg = isDark ? const Color(0xFF131B2E) : Colors.white;
+    final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        backgroundColor: cardBg,
+        elevation: 0,
+        centerTitle: true,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(CupertinoIcons.cube_box_fill,
+                color: Color(0xFF5D3EBC), size: 20),
+            const SizedBox(width: 8),
+            Text(
+              'Market Siparişlerim',
+              style: GoogleFonts.inter(
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+                color: textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: uid == null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(CupertinoIcons.person_crop_circle_badge_exclam,
+                        size: 56, color: Color(0xFF5D3EBC)),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Siparişlerinizi görmek için giriş yapın',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('orders')
+                  .where('customerId', isEqualTo: uid)
+                  .limit(50)
+                  .snapshots(),
+              builder: (context, snap) {
+                if (snap.connectionState == ConnectionState.waiting &&
+                    !snap.hasData) {
+                  return const Center(child: CupertinoActivityIndicator());
+                }
+                final docs = (snap.data?.docs ?? []).where((d) {
+                  final m = d.data() as Map<String, dynamic>;
+                  return m['orderType'] == 'market';
+                }).toList();
+
+                docs.sort((a, b) {
+                  final am = a.data() as Map<String, dynamic>;
+                  final bm = b.data() as Map<String, dynamic>;
+                  final at = (am['orderDate'] ?? am['createdAt']);
+                  final bt = (bm['orderDate'] ?? bm['createdAt']);
+                  final ad = at is Timestamp
+                      ? at.toDate()
+                      : DateTime.fromMillisecondsSinceEpoch(0);
+                  final bd = bt is Timestamp
+                      ? bt.toDate()
+                      : DateTime.fromMillisecondsSinceEpoch(0);
+                  return bd.compareTo(ad);
+                });
+
+                if (docs.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color:
+                                  const Color(0xFF5D3EBC).withOpacity(0.12),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.local_grocery_store_rounded,
+                              size: 46,
+                              color: Color(0xFF5D3EBC),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Henüz Market Siparişiniz Yok',
+                            style: GoogleFonts.inter(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              color: textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Pazarcık\'taki yerel marketlerden sipariş verdiğinizde anlık sıra ve kurye takibini buradan yapabilirsiniz.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: isDark ? Colors.white60 : Colors.black54,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          ElevatedButton.icon(
+                            onPressed: onBrowseMarkets,
+                            icon: const Icon(Icons.storefront_rounded,
+                                size: 18),
+                            label: const Text(
+                              'Marketlere Göz At',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF5D3EBC),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 22, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                return ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+                  itemCount: docs.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (ctx, i) {
+                    final doc = docs[i];
+                    final d = doc.data() as Map<String, dynamic>;
+                    final orderNumber =
+                        (d['orderNumber'] ?? doc.id.substring(0, 6)).toString();
+                    final storeName = (d['storeName'] ?? 'Market').toString();
+                    final status = (d['status'] ?? 'Onay Bekliyor').toString();
+                    final total =
+                        ((d['totalAmount'] ?? d['totalPrice'] ?? 0) as num)
+                            .toDouble();
+                    final payment = (d['paymentMethod'] ?? '').toString();
+                    final isDone = status == 'Teslim Edildi';
+                    final isCancelled = status.contains('İptal');
+
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          CupertinoPageRoute(
+                            builder: (_) =>
+                                MarketOrderTrackingScreen(orderId: doc.id),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white10
+                                : Colors.grey.shade200,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(11),
+                              decoration: BoxDecoration(
+                                color: (isCancelled
+                                        ? Colors.red
+                                        : isDone
+                                            ? const Color(0xFF10B981)
+                                            : const Color(0xFF5D3EBC))
+                                    .withOpacity(0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                isCancelled
+                                    ? Icons.cancel_rounded
+                                    : isDone
+                                        ? Icons.check_circle_rounded
+                                        : Icons.local_grocery_store_rounded,
+                                color: isCancelled
+                                    ? Colors.red
+                                    : isDone
+                                        ? const Color(0xFF10B981)
+                                        : const Color(0xFF5D3EBC),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '$storeName • #$orderNumber',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13.5,
+                                      color: textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '$status • $payment',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: isDark
+                                          ? Colors.white60
+                                          : Colors.black54,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  '${total.toStringAsFixed(2)} ₺',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF5D3EBC),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  isDone ? 'Detay / Yorum ➔' : 'Takip Et ➔',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
     );
   }
 }
