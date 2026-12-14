@@ -251,6 +251,80 @@ class RestaurantPackageModel {
   ];
 }
 
+/// Yönetici panelinden canlı açılıp kapatılabilen & süresi ayarlanabilen
+/// Ücretsiz Instagram İş Birliği kampanya yapılandırması.
+class FreeInstagramPromoConfig {
+  final bool enabled;
+  final DateTime endDate;
+  final int contractDurationDays;
+  final double penaltyPerContentTry;
+  final String customNote;
+
+  const FreeInstagramPromoConfig({
+    this.enabled = true,
+    required this.endDate,
+    this.contractDurationDays = 30,
+    this.penaltyPerContentTry = 400.0,
+    this.customNote = '',
+  });
+
+  static final FreeInstagramPromoConfig fallback = FreeInstagramPromoConfig(
+    enabled: true,
+    endDate: DateTime(2027, 1, 1),
+    contractDurationDays: 30,
+    penaltyPerContentTry: 400.0,
+    customNote: '',
+  );
+
+  /// Kampanya yönetici tarafından açık VE bitiş tarihi geçmediyse true döner.
+  bool get isCurrentlyActive {
+    if (!enabled) return false;
+    final endOfDay =
+        DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59);
+    return DateTime.now().isBefore(endOfDay);
+  }
+
+  int get remainingDays {
+    final diff = endDate.difference(DateTime.now()).inDays;
+    return diff < 0 ? 0 : diff;
+  }
+
+  String get formattedEndDate {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(endDate.day)}.${two(endDate.month)}.${endDate.year}';
+  }
+
+  factory FreeInstagramPromoConfig.fromMap(Map<String, dynamic>? map) {
+    if (map == null) return fallback;
+    DateTime parsedEnd = DateTime(2027, 1, 1);
+    final rawEnd = map['endDate'];
+    if (rawEnd is Timestamp) {
+      parsedEnd = rawEnd.toDate();
+    } else if (rawEnd is String) {
+      final dt = DateTime.tryParse(rawEnd);
+      if (dt != null) parsedEnd = dt;
+    }
+    return FreeInstagramPromoConfig(
+      enabled: map['enabled'] != false,
+      endDate: parsedEnd,
+      contractDurationDays:
+          ((map['contractDurationDays'] as num?)?.toInt() ?? 30).clamp(1, 365),
+      penaltyPerContentTry:
+          (map['penaltyPerContentTry'] as num?)?.toDouble() ?? 400.0,
+      customNote: (map['customNote'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'enabled': enabled,
+        'endDate': Timestamp.fromDate(endDate),
+        'endDateIso': endDate.toIso8601String(),
+        'contractDurationDays': contractDurationDays,
+        'penaltyPerContentTry': penaltyPerContentTry,
+        'customNote': customNote.trim(),
+      };
+}
+
 /// Genel Reklam ve Paket Yapılandırma Modeli
 class AdConfigModel {
   final String whatsappPhone;
@@ -263,6 +337,7 @@ class AdConfigModel {
   final List<SingleServiceModel> singleServices;
   final String policyTitle;
   final String policyText;
+  final FreeInstagramPromoConfig? freeInstagramPromo;
 
   const AdConfigModel({
     required this.whatsappPhone,
@@ -275,7 +350,11 @@ class AdConfigModel {
     required this.singleServices,
     required this.policyTitle,
     required this.policyText,
+    this.freeInstagramPromo,
   });
+
+  FreeInstagramPromoConfig get resolvedFreeInstagramPromo =>
+      freeInstagramPromo ?? FreeInstagramPromoConfig.fallback;
 
   int getDiscount(AdPeriod period) {
     return periodDiscounts[period.months] ?? period.defaultDiscountPercent;
@@ -566,6 +645,9 @@ class MerchantAdService {
         restaurantPackage = defaultRestaurantPackage;
       }
 
+      final rawFreeIg = data['freeInstagramPromo'] as Map<String, dynamic>?;
+      final freeIgPromo = FreeInstagramPromoConfig.fromMap(rawFreeIg);
+
       return AdConfigModel(
         whatsappPhone: whatsapp,
         supportPhone: support,
@@ -577,6 +659,7 @@ class MerchantAdService {
         singleServices: singleServices,
         policyTitle: policyTitle,
         policyText: policyText,
+        freeInstagramPromo: freeIgPromo,
       );
     });
   }
@@ -670,6 +753,17 @@ class MerchantAdService {
         'instagram': instagramUsername.trim(),
       }, SetOptions(merge: true));
     } catch (_) {}
+  }
+
+  /// Yönetici panelinden Ücretsiz Instagram Reklam kampanya ayarlarını canlı kaydeder
+  Future<void> saveFreeInstagramPromoConfig(
+      FreeInstagramPromoConfig config) async {
+    final docRef =
+        FirebaseFirestore.instance.collection(_collectionName).doc(_docName);
+    await docRef.set({
+      'freeInstagramPromo': config.toMap(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   /// Yönetici panelinden tek bir paketi kaydeder veya günceller

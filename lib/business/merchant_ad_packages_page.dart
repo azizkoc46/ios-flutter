@@ -114,7 +114,7 @@ class _MerchantAdPackagesPageState extends State<MerchantAdPackagesPage> {
                     const SizedBox(height: 14),
 
                     // 1.5. INSTAGRAM REKLAM & İŞ BİRLİĞİ SÖZLEŞMESİ HIZLI KARTI
-                    _buildInstagramContractCard(isDark),
+                    _buildInstagramContractCard(safeConfig, isDark),
                     const SizedBox(height: 20),
 
                     // 2. ADİL & ŞEFFAF REKLAM POLİTİKASI GÜVENCESİ
@@ -2038,8 +2038,10 @@ Reklam Veren; platform üzerindeki başvuru formunu onayladığında, işbu söz
     );
   }
 
-  /// Instagram Ücretsiz 30 Günlük & Ücretli Reklam Sözleşmesi Hızlı Erişim Kartı
-  Widget _buildInstagramContractCard(bool isDark) {
+  /// Instagram Ücretsiz & Ücretli Reklam Sözleşmesi Hızlı Erişim Kartı (Yönetici ayarlarıyla canlı senkronize)
+  Widget _buildInstagramContractCard(AdConfigModel config, bool isDark) {
+    final promo = config.resolvedFreeInstagramPromo;
+    final freeActive = promo.isCurrentlyActive;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -2081,9 +2083,11 @@ Reklam Veren; platform üzerindeki başvuru formunu onayladığında, işbu söz
                   ),
                 ),
                 const SizedBox(height: 3),
-                const Text(
-                  '01.01.2027\'ye kadar Ücretsiz 30 Günlük İş Birliği veya Ücretli Paket sözleşmesini Instagram kullanıcı adınızla hemen dijital imzalayın.',
-                  style: TextStyle(color: Colors.white, fontSize: 11.8, height: 1.35),
+                Text(
+                  freeActive
+                      ? '${promo.formattedEndDate} tarihine kadar Ücretsiz ${promo.contractDurationDays} Günlük İş Birliği veya Ücretli Paket sözleşmesini hemen dijital imzalayın.'
+                      : 'Ücretli reklam ve vitrin paketleri için resmi dijital sözleşmeyi Instagram hesabınızla hemen onaylayın.',
+                  style: const TextStyle(color: Colors.white, fontSize: 11.8, height: 1.35),
                 ),
               ],
             ),
@@ -2093,7 +2097,9 @@ Reklam Veren; platform üzerindeki başvuru formunu onayladığında, işbu söz
             onPressed: () => Navigator.push(
               context,
               CupertinoPageRoute(
-                builder: (_) => const InstagramAdContractPage(),
+                builder: (_) => InstagramAdContractPage(
+                  initialTab: freeActive ? 0 : 1,
+                ),
               ),
             ),
             style: ElevatedButton.styleFrom(

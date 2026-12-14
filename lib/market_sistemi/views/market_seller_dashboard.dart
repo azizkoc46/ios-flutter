@@ -8,6 +8,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/services/courier_service.dart';
+import 'package:pazarcik_portal/esnaf_sistemi/lib/utils/delivery_neighborhoods.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/seller/dashboard_screens/manage_couriers.dart';
 import 'package:pazarcik_portal/utils/portal_file_upload.dart';
 import 'package:pazarcik_portal/widgets/seller_notification_banner.dart';
@@ -35,7 +36,6 @@ class MarketSellerDashboard extends StatefulWidget {
 class _MarketSellerDashboardState extends State<MarketSellerDashboard>
     with SingleTickerProviderStateMixin {
   static const Color _brandPurple = Color(0xFF5D3EBC);
-  static const Color _accentYellow = Color(0xFFFFD300);
 
   late final TabController _tabCtrl;
 
@@ -54,70 +54,113 @@ class _MarketSellerDashboardState extends State<MarketSellerDashboard>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F6FA),
+      backgroundColor: const Color(0xFFF2F2F7),
       appBar: AppBar(
-        backgroundColor: _brandPurple,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: const Color(0xFF1C1C1E),
         elevation: 0,
+        leading: IconButton(
+          icon: const Icon(CupertinoIcons.back, color: Color(0xFF007AFF)),
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Row(
           children: [
-            const Icon(Icons.storefront_rounded,
-                color: _accentYellow, size: 22),
-            const SizedBox(width: 8),
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: _brandPurple.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(Icons.storefront_rounded,
+                  color: _brandPurple, size: 19),
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Market Yönetim Paneli',
+                'Market Paneli',
                 style: GoogleFonts.inter(
-                    fontWeight: FontWeight.w900, fontSize: 16.5),
+                  fontWeight: FontWeight.w900,
+                  fontSize: 17,
+                  letterSpacing: -0.3,
+                  color: const Color(0xFF1C1C1E),
+                ),
               ),
             ),
           ],
         ),
         actions: [
+          SellerNotificationAppBarBell(
+            sellerUid: widget.marketId,
+            marketId: widget.marketId,
+            onOpenOrdersTap: () => _tabCtrl.animateTo(0),
+          ),
           IconButton(
             tooltip: 'Kurye Yönetimi',
             onPressed: () => Navigator.push(
               context,
               CupertinoPageRoute(builder: (_) => const ManageCouriersScreen()),
             ),
-            icon: const Icon(Icons.delivery_dining_rounded,
-                color: _accentYellow),
+            icon: Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: const Color(0xFF007AFF).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: const Icon(Icons.delivery_dining_rounded,
+                  color: Color(0xFF007AFF), size: 19),
+            ),
           ),
+          const SizedBox(width: 4),
         ],
-        bottom: TabBar(
-          controller: _tabCtrl,
-          indicatorColor: _accentYellow,
-          indicatorWeight: 3,
-          labelColor: _accentYellow,
-          unselectedLabelColor: Colors.white70,
-          labelStyle:
-              GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 12),
-          tabs: const [
-            Tab(icon: Icon(CupertinoIcons.list_number, size: 18), text: 'Siparişler'),
-            Tab(icon: Icon(CupertinoIcons.barcode_viewfinder, size: 18), text: 'Ürünler'),
-            Tab(icon: Icon(Icons.account_balance_rounded, size: 18), text: 'Ayarlar & IBAN'),
-            Tab(icon: Icon(CupertinoIcons.chart_bar_fill, size: 18), text: 'Özet'),
-          ],
-        ),
-      ),
-      body: Column(
-        children: [
-          SellerNotificationBanner(
-            sellerUid: widget.marketId,
-            marketId: widget.marketId,
-            onOpenOrdersTap: () => _tabCtrl.animateTo(0),
-          ),
-          Expanded(
-            child: TabBarView(
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(54),
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF2F2F7),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: TabBar(
               controller: _tabCtrl,
-              children: [
-                _SellerOrdersTab(marketId: widget.marketId),
-                _SellerProductsTab(marketId: widget.marketId),
-                _SellerSettingsTab(marketId: widget.marketId),
-                _SellerSummaryTab(marketId: widget.marketId),
+              dividerColor: Colors.transparent,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicator: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(11),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.06),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              labelColor: const Color(0xFF1C1C1E),
+              unselectedLabelColor: const Color(0xFF6E6E73),
+              labelStyle:
+                  GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 11.5),
+              unselectedLabelStyle:
+                  GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 11.5),
+              tabs: const [
+                Tab(height: 36, text: 'Siparişler'),
+                Tab(height: 36, text: 'Ürünler'),
+                Tab(height: 36, text: 'Ayarlar'),
+                Tab(height: 36, text: 'Özet'),
               ],
             ),
           ),
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabCtrl,
+        children: [
+          _SellerOrdersTab(marketId: widget.marketId),
+          _SellerProductsTab(marketId: widget.marketId),
+          _SellerSettingsTab(marketId: widget.marketId),
+          _SellerSummaryTab(marketId: widget.marketId),
         ],
       ),
     );
@@ -125,11 +168,21 @@ class _MarketSellerDashboardState extends State<MarketSellerDashboard>
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// TAB 1: CANLI SİPARİŞLER & FIFO SIRA SİSTEMİ (#1, #2, #3...)
+// TAB 1: ANLIK SİPARİŞLER vs GEÇMİŞ & GÜNLÜK ÖZETLER (APPLE iOS TASARIMI)
 // ═════════════════════════════════════════════════════════════════════════════
-class _SellerOrdersTab extends StatelessWidget {
+class _SellerOrdersTab extends StatefulWidget {
   final String marketId;
   const _SellerOrdersTab({required this.marketId});
+
+  @override
+  State<_SellerOrdersTab> createState() => _SellerOrdersTabState();
+}
+
+class _SellerOrdersTabState extends State<_SellerOrdersTab> {
+  int _segment = 0; // 0: Anlık / Aktif, 1: Geçmiş & Günlük Özet
+  String _historyRange = 'today'; // today | yesterday | week | month | all
+
+  String get marketId => widget.marketId;
 
   Future<void> _updateOrderStatus(
     BuildContext context,
@@ -311,13 +364,42 @@ class _SellerOrdersTab extends StatelessWidget {
     );
   }
 
+  bool _matchesRange(DateTime dt) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    switch (_historyRange) {
+      case 'today':
+        return !dt.isBefore(todayStart);
+      case 'yesterday':
+        final yStart = todayStart.subtract(const Duration(days: 1));
+        return !dt.isBefore(yStart) && dt.isBefore(todayStart);
+      case 'week':
+        return !dt.isBefore(todayStart.subtract(const Duration(days: 6)));
+      case 'month':
+        return dt.year == now.year && dt.month == now.month;
+      default:
+        return true;
+    }
+  }
+
+  String _dayKey(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(dt.year, dt.month, dt.day);
+    final dateStr = '${two(dt.day)}.${two(dt.month)}.${dt.year}';
+    if (d == today) return 'Bugün ($dateStr)';
+    if (d == today.subtract(const Duration(days: 1))) return 'Dün ($dateStr)';
+    return dateStr;
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('orders')
           .where('sellerId', isEqualTo: marketId)
-          .limit(100)
+          .limit(200)
           .snapshots(),
       builder: (context, snap) {
         if (!snap.hasData) {
@@ -336,67 +418,348 @@ class _SellerOrdersTab extends StatelessWidget {
               : DateTime.fromMillisecondsSinceEpoch(0);
         }
 
-        // Aktif siparişler FIFO (en eski ilk sırada #1!)
+        // 1) ANLIK / AKTİF SİPARİŞLER (Tamamlanan/İptal olan anında Geçmişe geçer!)
         final active = all.where((d) {
           final st = ((d.data() as Map<String, dynamic>)['status'] ?? '').toString();
           return st != 'Teslim Edildi' && !st.contains('İptal');
         }).toList()
           ..sort((a, b) => dtOf(a).compareTo(dtOf(b)));
 
-        final past = all.where((d) {
+        // 2) GEÇMİŞ SİPARİŞLER (Tamamlanan + İptal)
+        final pastAll = all.where((d) {
           final st = ((d.data() as Map<String, dynamic>)['status'] ?? '').toString();
           return st == 'Teslim Edildi' || st.contains('İptal');
         }).toList()
           ..sort((a, b) => dtOf(b).compareTo(dtOf(a)));
 
-        if (all.isEmpty) {
-          return const Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('📦', style: TextStyle(fontSize: 48)),
-                SizedBox(height: 10),
-                Text('Henüz gelen market siparişi yok.',
-                    style: TextStyle(
-                        color: Colors.black54, fontWeight: FontWeight.w700)),
-              ],
-            ),
-          );
+        final pastFiltered =
+            pastAll.where((d) => _matchesRange(dtOf(d))).toList();
+
+        // Geçmiş dönem KPI hesapları
+        double deliveredRevenue = 0;
+        int deliveredCount = 0;
+        int cancelledCount = 0;
+        for (final doc in pastFiltered) {
+          final m = doc.data() as Map<String, dynamic>;
+          final st = (m['status'] ?? '').toString();
+          final amt =
+              ((m['totalAmount'] ?? m['totalPrice'] ?? 0) as num).toDouble();
+          if (st == 'Teslim Edildi') {
+            deliveredCount++;
+            deliveredRevenue += amt;
+          } else {
+            cancelledCount++;
+          }
         }
 
-        return ListView(
-          padding: const EdgeInsets.all(14),
+        // Gün bazlı gruplama
+        final groupedByDay = <String, List<QueryDocumentSnapshot>>{};
+        for (final doc in pastFiltered) {
+          final key = _dayKey(dtOf(doc));
+          groupedByDay.putIfAbsent(key, () => []).add(doc);
+        }
+
+        return Column(
           children: [
-            if (active.isNotEmpty) ...[
-              Text(
-                '🔥 AKTİF SİPARİŞ SIRASI (${active.length})',
-                style: GoogleFonts.inter(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 12.5,
-                    color: const Color(0xFF5D3EBC)),
+            // Apple iOS Segmented Switcher: Anlık Siparişler vs Geçmiş & Özet
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _segBtn(
+                        label: '🔥 Anlık Siparişler (${active.length})',
+                        selected: _segment == 0,
+                        activeColor: const Color(0xFFFF6B00),
+                        onTap: () => setState(() => _segment = 0),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: _segBtn(
+                        label: '🗂️ Geçmiş & Özet (${pastAll.length})',
+                        selected: _segment == 1,
+                        activeColor: const Color(0xFF007AFF),
+                        onTap: () => setState(() => _segment = 1),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              ...List.generate(active.length, (i) {
-                return _buildOrderCard(context, active[i], queuePos: i + 1);
-              }),
-              const SizedBox(height: 18),
-            ],
-            if (past.isNotEmpty) ...[
-              Text(
-                'GEÇMİŞ SİPARİŞLER (${past.length})',
-                style: GoogleFonts.inter(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                    color: Colors.black45),
+            ),
+
+            if (_segment == 0)
+              Expanded(
+                child: active.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(20),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.04),
+                                    blurRadius: 16,
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(
+                                  CupertinoIcons.checkmark_seal_fill,
+                                  size: 42,
+                                  color: Color(0xFF34C759)),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Şu an bekleyen anlık sipariş yok',
+                              style: GoogleFonts.inter(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                color: const Color(0xFF1C1C1E),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Tamamlanan siparişler otomatik olarak "Geçmiş & Özet" sekmesine taşınır.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  color: Colors.black45, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+                        itemCount: active.length,
+                        itemBuilder: (_, i) =>
+                            _buildOrderCard(context, active[i], queuePos: i + 1),
+                      ),
+              )
+            else
+              Expanded(
+                child: ListView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
+                  children: [
+                    // Tarih Filtre Hapları
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _rangeChip('Bugün', 'today'),
+                          _rangeChip('Dün', 'yesterday'),
+                          _rangeChip('Son 7 Gün', 'week'),
+                          _rangeChip('Bu Ay', 'month'),
+                          _rangeChip('Tümü', 'all'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Dönem Özet Kartı (Apple iOS KPI Kartı)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF1C1C1E), Color(0xFF2C2C2E)],
+                        ),
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _kpiCol(
+                              'Tamamlanan Ciro',
+                              '₺${deliveredRevenue.toStringAsFixed(0)}',
+                              const Color(0xFF34C759),
+                            ),
+                          ),
+                          Expanded(
+                            child: _kpiCol(
+                              'Teslim Edilen',
+                              '$deliveredCount Adet',
+                              Colors.white,
+                            ),
+                          ),
+                          Expanded(
+                            child: _kpiCol(
+                              'İptal',
+                              '$cancelledCount Adet',
+                              const Color(0xFFFF453A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    if (pastFiltered.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(28),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: const Column(
+                          children: [
+                            Icon(CupertinoIcons.calendar,
+                                size: 36, color: Colors.black26),
+                            SizedBox(height: 8),
+                            Text('Seçilen tarih aralığında geçmiş sipariş yok.',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.black54)),
+                          ],
+                        ),
+                      )
+                    else
+                      ...groupedByDay.entries.map((entry) {
+                        double dayTotal = 0;
+                        int dayDelivered = 0;
+                        for (final doc in entry.value) {
+                          final m = doc.data() as Map<String, dynamic>;
+                          if (m['status'] == 'Teslim Edildi') {
+                            dayDelivered++;
+                            dayTotal += ((m['totalAmount'] ??
+                                    m['totalPrice'] ??
+                                    0) as num)
+                                .toDouble();
+                          }
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    '📅 ${entry.key}',
+                                    style: GoogleFonts.inter(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                      color: const Color(0xFF1C1C1E),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF34C759)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '$dayDelivered teslim • ₺${dayTotal.toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF047857),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ...entry.value
+                                .map((d) => _buildOrderCard(context, d)),
+                          ],
+                        );
+                      }),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              ...past.take(25).map((d) => _buildOrderCard(context, d)),
-            ],
           ],
         );
       },
     );
   }
+
+  Widget _segBtn({
+    required String label,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: selected ? Colors.white : const Color(0xFF6E6E73),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _rangeChip(String label, String key) {
+    final active = _historyRange == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 7),
+      child: ChoiceChip(
+        selected: active,
+        selectedColor: const Color(0xFF007AFF),
+        backgroundColor: Colors.white,
+        side: BorderSide.none,
+        label: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.white : const Color(0xFF1C1C1E),
+            fontWeight: FontWeight.w800,
+            fontSize: 12,
+          ),
+        ),
+        onSelected: (_) => setState(() => _historyRange = key),
+      ),
+    );
+  }
+
+  Widget _kpiCol(String label, String val, Color valColor) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  color: Colors.white60,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Text(val,
+              style: GoogleFonts.inter(
+                  color: valColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w900)),
+        ],
+      );
 
   Widget _buildOrderCard(BuildContext context, DocumentSnapshot doc,
       {int? queuePos}) {
@@ -1881,6 +2244,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
   String _bankName = kTurkishBanks.first;
   String _logoUrl = '';
   String _coverUrl = '';
+  List<DeliveryZoneRule> _deliveryZones = [];
   bool _loaded = false;
   bool _saving = false;
 
@@ -1918,6 +2282,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
           kTurkishBanks.contains(s.bankName) ? s.bankName : kTurkishBanks.first;
       _logoUrl = s.logoUrl;
       _coverUrl = s.coverUrl;
+      _deliveryZones = List<DeliveryZoneRule>.from(s.deliveryZones);
     }
     setState(() => _loaded = true);
   }
@@ -1976,6 +2341,10 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
         'bankName': _bankName,
         'ibanHolderName': _ibanHolderCtrl.text.trim(),
         'ibanNumber': _ibanCtrl.text.trim().toUpperCase(),
+        'deliveryZones': (List<DeliveryZoneRule>.from(_deliveryZones)
+              ..sort((a, b) => a.neighborhood.compareTo(b.neighborhood)))
+            .map((z) => z.toMap())
+            .toList(),
         'status': 'active',
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -2017,54 +2386,622 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
     super.dispose();
   }
 
+  void _quickAddCenterZones() {
+    final existing = _deliveryZones.map((e) => e.neighborhood).toSet();
+    final defMin = double.tryParse(_minOrderCtrl.text.trim()) ?? 100;
+    final defFee = double.tryParse(_deliveryFeeCtrl.text.trim()) ?? 15;
+    final defFree = double.tryParse(_freeOverCtrl.text.trim()) ?? 400;
+    final defEta = int.tryParse(_timeMaxCtrl.text.trim()) ?? 30;
+    int added = 0;
+    setState(() {
+      for (final n in pazarcikCenterNeighborhoods) {
+        if (!existing.contains(n)) {
+          _deliveryZones.add(DeliveryZoneRule(
+            neighborhood: n,
+            minOrder: defMin,
+            deliveryFee: defFee,
+            freeDeliveryOver: defFree,
+            estimatedMinutes: defEta,
+            isActive: true,
+          ));
+          added++;
+        }
+      }
+      _deliveryZones.sort((a, b) => a.neighborhood.compareTo(b.neighborhood));
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(added > 0
+            ? '⚡ $added merkez mahalle eklendi! İstediğiniz mahallenin min. tutar ve kurye ücretini düzenleyebilirsiniz.'
+            : 'Tüm merkez mahalleler zaten ekli.'),
+        backgroundColor: const Color(0xFF007AFF),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _openBulkZonesSheet() {
+    if (_deliveryZones.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Önce en az bir mahalle seçin.')),
+      );
+      return;
+    }
+    final minC = TextEditingController(text: _minOrderCtrl.text);
+    final feeC = TextEditingController(text: _deliveryFeeCtrl.text);
+    final freeC = TextEditingController(text: _freeOverCtrl.text);
+    final etaC = TextEditingController(text: _timeMaxCtrl.text);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Padding(
+        padding:
+            EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Tüm Mahallelere Toplu Kural Uygula',
+                  style: GoogleFonts.inter(
+                      fontWeight: FontWeight.w900, fontSize: 16.5)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                      child: _tf(minC, 'Min. Sepet (₺)', CupertinoIcons.bag,
+                          number: true)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: _tf(feeC, 'Kurye Ücreti (₺)',
+                          Icons.delivery_dining_rounded,
+                          number: true)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                      child: _tf(freeC, 'Ücretsiz Limit (₺)',
+                          CupertinoIcons.gift,
+                          number: true)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: _tf(etaC, 'Süre (dk)', CupertinoIcons.time,
+                          number: true)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF007AFF),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: () {
+                    final minV =
+                        double.tryParse(minC.text.replaceAll(',', '.')) ?? 0;
+                    final feeV =
+                        double.tryParse(feeC.text.replaceAll(',', '.')) ?? 0;
+                    final freeV =
+                        double.tryParse(freeC.text.replaceAll(',', '.')) ?? 0;
+                    final etaV = int.tryParse(etaC.text) ?? 30;
+                    setState(() {
+                      _deliveryZones = _deliveryZones
+                          .map((z) => z.copyWith(
+                                minOrder: minV,
+                                deliveryFee: feeV,
+                                freeDeliveryOver: freeV,
+                                estimatedMinutes: etaV,
+                              ))
+                          .toList();
+                    });
+                    Navigator.pop(ctx);
+                  },
+                  child: const Text('Tümüne Uygula',
+                      style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMultiSelectZonesSheet() {
+    final selectedMap = <String, DeliveryZoneRule>{
+      for (final z in _deliveryZones) z.neighborhood: z
+    };
+    String q = '';
+    final defMinC = TextEditingController(text: _minOrderCtrl.text);
+    final defFeeC = TextEditingController(text: _deliveryFeeCtrl.text);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMState) {
+          final filtered = pazarcikDeliveryNeighborhoods
+              .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+              .toList();
+          return Container(
+            height: MediaQuery.of(ctx).size.height * 0.86,
+            decoration: const BoxDecoration(
+              color: Color(0xFFF2F2F7),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 12, 12),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Teslimat Mahalleleri (${selectedMap.length})',
+                              style: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w900, fontSize: 17),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              setState(() {
+                                _deliveryZones = selectedMap.values.toList()
+                                  ..sort((a, b) => a.neighborhood
+                                      .compareTo(b.neighborhood));
+                              });
+                              Navigator.pop(ctx);
+                            },
+                            child: const Text('Tamam',
+                                style: TextStyle(
+                                    color: Color(0xFF007AFF),
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 15)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      CupertinoSearchTextField(
+                        placeholder: 'Mahalle ara...',
+                        onChanged: (v) =>
+                            setMState(() => q = v.toLowerCase().trim()),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                              child: _tf(defMinC, 'Varsayılan Min. (₺)',
+                                  CupertinoIcons.bag,
+                                  number: true)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                              child: _tf(defFeeC, 'Varsayılan Kurye (₺)',
+                                  Icons.delivery_dining,
+                                  number: true)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(14),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final n = filtered[i];
+                      final checked = selectedMap.containsKey(n);
+                      final r = selectedMap[n];
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: ListTile(
+                          leading: Icon(
+                            checked
+                                ? CupertinoIcons.checkmark_circle_fill
+                                : CupertinoIcons.circle,
+                            color: checked
+                                ? const Color(0xFF34C759)
+                                : Colors.black26,
+                          ),
+                          title: Text(n,
+                              style: GoogleFonts.inter(
+                                  fontWeight: checked
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  fontSize: 13.5)),
+                          subtitle: checked && r != null
+                              ? Text(
+                                  'Min ₺${r.minOrder.toInt()} • Kurye ${r.deliveryFee <= 0 ? "Ücretsiz" : "₺${r.deliveryFee.toInt()}"} • ~${r.estimatedMinutes} dk',
+                                  style: const TextStyle(
+                                      fontSize: 11.2,
+                                      color: Color(0xFF007AFF)),
+                                )
+                              : null,
+                          onTap: () {
+                            setMState(() {
+                              if (checked) {
+                                selectedMap.remove(n);
+                              } else {
+                                selectedMap[n] = DeliveryZoneRule(
+                                  neighborhood: n,
+                                  minOrder: double.tryParse(defMinC.text
+                                          .replaceAll(',', '.')) ??
+                                      100,
+                                  deliveryFee: double.tryParse(defFeeC.text
+                                          .replaceAll(',', '.')) ??
+                                      15,
+                                  freeDeliveryOver: double.tryParse(
+                                          _freeOverCtrl.text.trim()) ??
+                                      400,
+                                  estimatedMinutes:
+                                      int.tryParse(_timeMaxCtrl.text.trim()) ??
+                                          30,
+                                  isActive: true,
+                                );
+                              }
+                            });
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _editSingleZone(int index) {
+    final z = _deliveryZones[index];
+    final minC = TextEditingController(text: z.minOrder.toInt().toString());
+    final feeC = TextEditingController(text: z.deliveryFee.toInt().toString());
+    final freeC =
+        TextEditingController(text: z.freeDeliveryOver.toInt().toString());
+    final etaC = TextEditingController(text: '${z.estimatedMinutes}');
+    bool active = z.isActive;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMState) => Padding(
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(z.neighborhood,
+                          style: GoogleFonts.inter(
+                              fontWeight: FontWeight.w900, fontSize: 16)),
+                    ),
+                    CupertinoSwitch(
+                      value: active,
+                      activeTrackColor: const Color(0xFF34C759),
+                      onChanged: (v) => setMState(() => active = v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                        child: _tf(minC, 'Min. Sepet (₺)', CupertinoIcons.bag,
+                            number: true)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: _tf(feeC, 'Kurye Ücreti (₺)',
+                            Icons.delivery_dining_rounded,
+                            number: true)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                        child: _tf(freeC, 'Ücretsiz Limit (₺)',
+                            CupertinoIcons.gift,
+                            number: true)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: _tf(etaC, 'Tahmini Süre (dk)',
+                            CupertinoIcons.time,
+                            number: true)),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: OutlinedButton(
+                        onPressed: () {
+                          setState(() => _deliveryZones.removeAt(index));
+                          Navigator.pop(ctx);
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          side: const BorderSide(color: Colors.redAccent),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Kaldır',
+                            style: TextStyle(fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 4,
+                      child: ElevatedButton(
+                        onPressed: () {
+                          setState(() {
+                            _deliveryZones[index] = z.copyWith(
+                              minOrder: double.tryParse(
+                                      minC.text.replaceAll(',', '.')) ??
+                                  0,
+                              deliveryFee: double.tryParse(
+                                      feeC.text.replaceAll(',', '.')) ??
+                                  0,
+                              freeDeliveryOver: double.tryParse(
+                                      freeC.text.replaceAll(',', '.')) ??
+                                  0,
+                              estimatedMinutes: int.tryParse(etaC.text) ?? 30,
+                              isActive: active,
+                            );
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _brandPurple,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Güncelle',
+                            style: TextStyle(fontWeight: FontWeight.w900)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _zoneActionPill(IconData icon, String text, Color color, VoidCallback onTap) {
+    return Material(
+      color: color.withValues(alpha: 0.11),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Text(text,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: color)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_loaded) return const Center(child: CupertinoActivityIndicator());
 
     return ListView(
+      physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.all(14),
       children: [
-        // Market Açık / Kapalı Kartı
+        // Market Açık / Kapalı Kartı (Apple iOS)
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
-            color: _isOpen ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-                color: _isOpen ? Colors.green.shade200 : Colors.red.shade200),
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.035),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
+              ),
+            ],
           ),
           child: Row(
             children: [
-              Icon(
-                _isOpen
-                    ? CupertinoIcons.checkmark_seal_fill
-                    : CupertinoIcons.moon_fill,
-                color: _isOpen ? Colors.green : Colors.red,
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: (_isOpen
+                          ? const Color(0xFF34C759)
+                          : const Color(0xFFFF3B30))
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  _isOpen
+                      ? CupertinoIcons.checkmark_seal_fill
+                      : CupertinoIcons.moon_zzz_fill,
+                  color: _isOpen
+                      ? const Color(0xFF34C759)
+                      : const Color(0xFFFF3B30),
+                ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      _isOpen ? 'Market Şu An AÇIK' : 'Market Şu An KAPALI',
-                      style: TextStyle(
+                      _isOpen ? 'Market Siparişe Açık' : 'Market Şu An Kapalı',
+                      style: GoogleFonts.inter(
                         fontWeight: FontWeight.w900,
-                        color: _isOpen
-                            ? Colors.green.shade800
-                            : Colors.red.shade800,
+                        fontSize: 15,
+                        color: const Color(0xFF1C1C1E),
                       ),
                     ),
-                    const Text('Sipariş alımını tek dokunuşla açıp kapatabilirsiniz.',
-                        style: TextStyle(fontSize: 11, color: Colors.black54)),
+                    const Text(
+                      'Sipariş alımını tek dokunuşla açıp kapatabilirsiniz',
+                      style: TextStyle(fontSize: 11.8, color: Colors.black54),
+                    ),
                   ],
                 ),
               ),
               CupertinoSwitch(
                 value: _isOpen,
-                activeTrackColor: const Color(0xFF10B981),
+                activeTrackColor: const Color(0xFF34C759),
                 onChanged: (v) => setState(() => _isOpen = v),
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // 📍 MAHALLE BAZLI ALT LİMİT & KURYE ÜCRETİ (YEMEKSEPETİ SEVİYESİ)
+        _card(
+          title: '📍 Mahalle Bazlı Alt Limit & Kurye Ücreti (${_deliveryZones.length})',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 7,
+                runSpacing: 7,
+                children: [
+                  _zoneActionPill(
+                    CupertinoIcons.add_circled_solid,
+                    'Mahalle Seç (${_deliveryZones.length}/85)',
+                    const Color(0xFF007AFF),
+                    _openMultiSelectZonesSheet,
+                  ),
+                  _zoneActionPill(
+                    Icons.bolt_rounded,
+                    'Merkez Mahalleleri Ekle',
+                    const Color(0xFFFF6B00),
+                    _quickAddCenterZones,
+                  ),
+                  _zoneActionPill(
+                    CupertinoIcons.slider_horizontal_3,
+                    'Toplu Ücret Uygula',
+                    _brandPurple,
+                    _openBulkZonesSheet,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_deliveryZones.isEmpty)
+                const Text(
+                  'Henüz özel mahalle seçilmedi — tüm mahalleler için aşağıdaki genel min. sepet ve teslimat ücreti geçerli olur. İstediğiniz mahalleleri ekleyip her birine özel alt limit ve kurye ücreti belirleyebilirsiniz.',
+                  style: TextStyle(
+                      fontSize: 12, color: Colors.black54, height: 1.4),
+                )
+              else
+                ...List.generate(_deliveryZones.length, (i) {
+                  final z = _deliveryZones[i];
+                  return Column(
+                    children: [
+                      InkWell(
+                        onTap: () => _editSingleZone(i),
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(CupertinoIcons.location_solid,
+                                  size: 18,
+                                  color: z.isActive
+                                      ? _brandPurple
+                                      : Colors.black26),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      z.neighborhood,
+                                      style: GoogleFonts.inter(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                        color: z.isActive
+                                            ? const Color(0xFF1C1C1E)
+                                            : Colors.black38,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Min ₺${z.minOrder.toInt()} • Kurye ${z.deliveryFee <= 0 ? "Ücretsiz" : "₺${z.deliveryFee.toInt()}"}${z.freeDeliveryOver > 0 && z.deliveryFee > 0 ? " (₺${z.freeDeliveryOver.toInt()}+ Ücretsiz)" : ""} • ~${z.estimatedMinutes} dk',
+                                      style: const TextStyle(
+                                          fontSize: 11.2,
+                                          color: Color(0xFF007AFF),
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(CupertinoIcons.chevron_right,
+                                  size: 15, color: Colors.black26),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (i < _deliveryZones.length - 1)
+                        Divider(
+                            height: 1,
+                            color: Colors.black.withValues(alpha: 0.06)),
+                    ],
+                  );
+                }),
             ],
           ),
         ),
@@ -2234,19 +3171,27 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
 
   Widget _card({required String title, required Widget child}) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.035),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(title,
               style: GoogleFonts.inter(
-                  fontWeight: FontWeight.w900, fontSize: 14)),
-          const SizedBox(height: 10),
+                  fontWeight: FontWeight.w900,
+                  fontSize: 14.5,
+                  color: const Color(0xFF1C1C1E))),
+          const SizedBox(height: 12),
           child,
         ],
       ),
@@ -2258,15 +3203,20 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
     return TextField(
       controller: ctrl,
       keyboardType: number ? TextInputType.number : null,
+      style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600),
       decoration: InputDecoration(
         labelText: label,
-        prefixIcon: Icon(icon, size: 17, color: _brandPurple),
+        labelStyle: const TextStyle(fontSize: 12.5, color: Colors.black45),
+        prefixIcon: Icon(icon, size: 18, color: _brandPurple),
         filled: true,
-        fillColor: const Color(0xFFF8FAFC),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        fillColor: const Color(0xFFF2F2F7),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: Colors.grey.shade300),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
         ),
       ),
     );

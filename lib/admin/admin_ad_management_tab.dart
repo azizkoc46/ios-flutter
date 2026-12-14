@@ -408,7 +408,7 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
         return _buildApplicationsTab();
       case 6:
       default:
-        return _buildInstagramContractsTab();
+        return _buildInstagramContractsTab(config);
     }
   }
 
@@ -1488,12 +1488,148 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
   }
 
   // ─────────────────────────────────────────────────────────
-  // SEKME 6: İMZALANAN INSTAGRAM REKLAM SÖZLEŞMELERİ ARŞİVİ
+  // SEKME 6: İMZALANAN INSTAGRAM REKLAM SÖZLEŞMELERİ & ÜCRETSİZ KAMPANYA KONTROLÜ
   // ─────────────────────────────────────────────────────────
-  Widget _buildInstagramContractsTab() {
+  Widget _buildInstagramContractsTab(AdConfigModel config) {
+    final promo = config.resolvedFreeInstagramPromo;
+    final isActive = promo.isCurrentlyActive;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 🎁 YÖNETİCİ CANLI KONTROL KARTI: ÜCRETSİZ INSTAGRAM REKLAM AÇ/KAPAT & SÜRE
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          margin: const EdgeInsets.only(bottom: 18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isActive
+                  ? const Color(0xFFA7F3D0)
+                  : const Color(0xFFFECACA),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: (isActive
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFEF4444))
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(
+                      isActive
+                          ? Icons.campaign_rounded
+                          : Icons.pause_circle_filled_rounded,
+                      color: isActive
+                          ? const Color(0xFF059669)
+                          : const Color(0xFFDC2626),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ücretsiz Instagram Kampanya Kontrolü (Canlı)',
+                          style: GoogleFonts.inter(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: const Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          isActive
+                              ? '🟢 YAYINDA • Bitiş: ${promo.formattedEndDate} (${promo.remainingDays} gün kaldı) • Süre: ${promo.contractDurationDays} Gün • Cayma: ${promo.penaltyPerContentTry.toInt()} ₺'
+                              : '🔴 KAPALI / SÜRESİ DOLDU • Ücretsiz sekmesi kullanıcılarda gizli',
+                          style: TextStyle(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w700,
+                            color: isActive
+                                ? const Color(0xFF047857)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  CupertinoSwitch(
+                    value: promo.enabled,
+                    activeTrackColor: const Color(0xFF10B981),
+                    onChanged: (v) async {
+                      await MerchantAdService.instance
+                          .saveFreeInstagramPromoConfig(
+                        FreeInstagramPromoConfig(
+                          enabled: v,
+                          endDate: promo.endDate,
+                          contractDurationDays: promo.contractDurationDays,
+                          penaltyPerContentTry: promo.penaltyPerContentTry,
+                          customNote: promo.customNote,
+                        ),
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(v
+                                ? '✅ Ücretsiz Instagram kampanyası açıldı (anında canlı!).'
+                                : '🔴 Ücretsiz Instagram kampanyası kapatıldı — buton gizlendi.'),
+                            backgroundColor: v
+                                ? const Color(0xFF10B981)
+                                : Colors.redAccent,
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: () => _openFreeInstagramConfigModal(promo),
+                    icon: const Icon(Icons.edit_calendar_rounded, size: 16),
+                    label: const Text(
+                      'Bitiş Tarihi, Süre ve Cayma Bedelini Ayarla',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -1760,6 +1896,161 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
   // ─────────────────────────────────────────────────────────
   // MODALLAR VE DÜZENLEME PENCERELERİ
   // ─────────────────────────────────────────────────────────
+
+  /// Ücretsiz Instagram Kampanyası Tarih / Süre / Cayma Bedeli Düzenleme Modalı
+  Future<void> _openFreeInstagramConfigModal(
+      FreeInstagramPromoConfig current) async {
+    bool enabled = current.enabled;
+    DateTime endDate = current.endDate;
+    final daysCtrl =
+        TextEditingController(text: '${current.contractDurationDays}');
+    final penaltyCtrl = TextEditingController(
+        text: current.penaltyPerContentTry.toInt().toString());
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMState) {
+          String fmt(DateTime d) =>
+              '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+            title: Text(
+              'Ücretsiz Instagram Ayarları',
+              style: GoogleFonts.inter(fontWeight: FontWeight.w900),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Ücretsiz Kampanya Aktif',
+                        style: TextStyle(fontWeight: FontWeight.w800)),
+                    subtitle: const Text(
+                        'Kapatıldığında veya tarih geçince buton otomatik gizlenir'),
+                    value: enabled,
+                    onChanged: (v) => setMState(() => enabled = v),
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 2),
+                    tileColor: const Color(0xFFF1F5F9),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    leading: const Icon(Icons.calendar_month_rounded,
+                        color: Color(0xFF4F46E5)),
+                    title: const Text('Kampanya Bitiş Tarihi',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
+                    subtitle: Text(fmt(endDate),
+                        style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF1E1B4B))),
+                    trailing: const Text('Seç',
+                        style: TextStyle(
+                            color: Color(0xFF4F46E5),
+                            fontWeight: FontWeight.w900)),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: endDate.isAfter(DateTime(2025))
+                            ? endDate
+                            : DateTime.now().add(const Duration(days: 30)),
+                        firstDate: DateTime(2025, 1, 1),
+                        lastDate: DateTime(2035, 12, 31),
+                      );
+                      if (picked != null) {
+                        setMState(() => endDate = picked);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: daysCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Sözleşme Onay Süresi (Gün)',
+                      hintText: 'Örn: 30',
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    children: [15, 30, 60, 90]
+                        .map((d) => ActionChip(
+                              label: Text('$d Gün'),
+                              onPressed: () =>
+                                  setMState(() => daysCtrl.text = '$d'),
+                            ))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: penaltyCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: 'Gönderi / Hikaye Başına Cayma Bedeli (TL)',
+                      hintText: 'Örn: 400',
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Vazgeç'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF10B981),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () async {
+                  final days = (int.tryParse(daysCtrl.text.trim()) ?? 30)
+                      .clamp(1, 365);
+                  final penalty =
+                      double.tryParse(penaltyCtrl.text.trim()) ?? 400.0;
+                  await MerchantAdService.instance.saveFreeInstagramPromoConfig(
+                    FreeInstagramPromoConfig(
+                      enabled: enabled,
+                      endDate: endDate,
+                      contractDurationDays: days,
+                      penaltyPerContentTry: penalty,
+                    ),
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                            '✅ Ücretsiz Instagram kampanya ve sözleşme ayarları anında güncellendi!'),
+                        backgroundColor: Color(0xFF10B981),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Canlı Kaydet',
+                    style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   /// Esnaf Paketi Düzenleme ve Yeni Paket Oluşturma Modalı
   void _openPackageEditModal(BuildContext context, AdPackageModel? existing) {

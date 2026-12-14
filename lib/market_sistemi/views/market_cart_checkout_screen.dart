@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:pazarcik_portal/esnaf_sistemi/lib/utils/delivery_neighborhoods.dart';
 import '../../auth/phone_otp_page.dart';
 import '../../core/order_legal_contract.dart';
 import '../models/market_models.dart';
@@ -44,19 +45,129 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
   VerifiedPhoneResult? _phoneStatus;
   late final String _personalOrderCode;
 
-  static const _neighborhoods = [
-    'Ahmet Bozdağ Mahallesi',
-    'Atatürk Mahallesi',
-    'Bağlar Mahallesi',
-    'Cengiz Topel Mahallesi',
-    'Çiğdemtepe Mahallesi',
-    'Fatih Mahallesi',
-    'Menderes Mahallesi',
-    'Memiş Özdal Mahallesi',
-    'Narlı Mahallesi',
-    'Yeni Mahalle',
-    'Diğer / Köy',
-  ];
+  double _effectiveMinOrder(MarketStore store) {
+    final z = store.findZoneRule(_selectedNeighborhood);
+    if (z != null && z.minOrder > 0) return z.minOrder;
+    return store.minOrderAmount;
+  }
+
+  double _effectiveDeliveryFee(MarketStore store, double subtotal) {
+    final z = store.findZoneRule(_selectedNeighborhood);
+    if (z != null) return z.computeDeliveryFee(subtotal);
+    if (store.freeDeliveryOver > 0 && subtotal >= store.freeDeliveryOver) {
+      return 0;
+    }
+    return store.deliveryFee;
+  }
+
+  double _effectiveTotal(MarketStore store, MarketCartProvider cart) =>
+      cart.subtotal + _effectiveDeliveryFee(store, cart.subtotal);
+
+  Future<void> _pickNeighborhoodSheet(MarketStore store) async {
+    final list = store.activeNeighborhoodNames;
+    String q = '';
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMState) {
+          final filtered = list
+              .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+              .toList();
+          return Container(
+            height: MediaQuery.of(ctx).size.height * 0.82,
+            decoration: const BoxDecoration(
+              color: Color(0xFFF2F2F7),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 10, 12),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Teslimat Mahallesi Seçin',
+                              style: GoogleFonts.inter(
+                                  fontSize: 17, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: const Icon(CupertinoIcons.xmark_circle_fill,
+                                color: Colors.black38),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      CupertinoSearchTextField(
+                        placeholder: 'Mahalle ara...',
+                        onChanged: (v) =>
+                            setMState(() => q = v.toLowerCase().trim()),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(14),
+                    itemCount: filtered.length,
+                    itemBuilder: (_, i) {
+                      final n = filtered[i];
+                      final z = store.findZoneRule(n);
+                      final isSel = _selectedNeighborhood == n;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: ListTile(
+                          title: Text(n,
+                              style: GoogleFonts.inter(
+                                  fontWeight:
+                                      isSel ? FontWeight.w900 : FontWeight.w700,
+                                  fontSize: 14)),
+                          subtitle: z != null
+                              ? Text(
+                                  'Min ₺${z.minOrder.toInt()} • Kurye ${z.deliveryFee <= 0 ? "Ücretsiz" : "₺${z.deliveryFee.toInt()}"} • ~${z.estimatedMinutes} dk',
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF007AFF),
+                                      fontWeight: FontWeight.w600),
+                                )
+                              : null,
+                          trailing: isSel
+                              ? const Icon(
+                                  CupertinoIcons.check_mark_circled_solid,
+                                  color: _brandPurple)
+                              : null,
+                          onTap: () => Navigator.pop(ctx, n),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedNeighborhood = picked);
+    }
+  }
 
   @override
   void initState() {
@@ -97,7 +208,7 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         final savedAddr = (d['address'] ?? d['openAddress'] ?? '').toString();
         if (savedAddr.isNotEmpty) _addressCtrl.text = savedAddr;
         final savedHood = (d['neighborhood'] ?? '').toString();
-        if (_neighborhoods.contains(savedHood)) {
+        if (pazarcikDeliveryNeighborhoods.contains(savedHood)) {
           _selectedNeighborhood = savedHood;
         }
       });
@@ -163,11 +274,15 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
     final store = cart.activeStore;
     if (store == null || cart.isEmpty) return;
 
-    if (cart.subtotal < store.minOrderAmount) {
+    final effectiveMin = _effectiveMinOrder(store);
+    final effectiveFee = _effectiveDeliveryFee(store, cart.subtotal);
+    final effectiveGrandTotal = cart.subtotal + effectiveFee;
+
+    if (cart.subtotal < effectiveMin) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-              'Minimum sepet tutarı ${store.minOrderAmount.toStringAsFixed(0)} ₺\'dir. Lütfen ${(store.minOrderAmount - cart.subtotal).toStringAsFixed(2)} ₺ daha ürün ekleyin.'),
+              '$_selectedNeighborhood için minimum sepet tutarı ${effectiveMin.toStringAsFixed(0)} ₺\'dir. Lütfen ${(effectiveMin - cart.subtotal).toStringAsFixed(2)} ₺ daha ürün ekleyin.'),
           backgroundColor: Colors.orange,
           behavior: SnackBarBehavior.floating,
         ),
@@ -221,11 +336,13 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
       sellerId: store.ownerId,
       sellerName: store.name,
       paymentMethod: _paymentMethod,
-      totalAmount: cart.total,
-      itemLines: cart.itemList
-          .map((item) =>
-              '${item.quantity}x ${item.product.name} (${item.product.formattedUnit}) - ₺${item.lineTotal.toStringAsFixed(2)}')
-          .toList(),
+      totalAmount: effectiveGrandTotal,
+      itemLines: [
+        ...cart.itemList.map((item) =>
+            '${item.quantity}x ${item.product.name} (${item.product.formattedUnit}) - ₺${item.lineTotal.toStringAsFixed(2)}'),
+        if (effectiveFee > 0)
+          'Kurye / Teslimat Ücreti ($_selectedNeighborhood) - ₺${effectiveFee.toStringAsFixed(2)}',
+      ],
       orderCode: _personalOrderCode,
     );
     if (acceptance == null || !mounted) return;
@@ -274,9 +391,9 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         'items': orderItems,
         'itemCount': cart.totalItemCount,
         'subtotal': cart.subtotal,
-        'deliveryFee': cart.deliveryFee,
-        'totalAmount': cart.total,
-        'totalPrice': cart.total,
+        'deliveryFee': effectiveFee,
+        'totalAmount': effectiveGrandTotal,
+        'totalPrice': effectiveGrandTotal,
         'initialQueuePosition': estimatedQueue,
         'status': 'Onay Bekliyor',
         'orderDate': FieldValue.serverTimestamp(),
@@ -702,28 +819,90 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                             readOnly: _phoneStatus?.isVerified == true,
                           ),
                           const SizedBox(height: 10),
-                          DropdownButtonFormField<String>(
-                            value: _selectedNeighborhood,
-                            decoration: InputDecoration(
-                              labelText: 'Mahalle',
-                              prefixIcon: const Icon(CupertinoIcons.location,
-                                  size: 18),
-                              filled: true,
-                              fillColor: const Color(0xFFF8FAFC),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade300),
-                              ),
-                            ),
-                            items: _neighborhoods
-                                .map((n) =>
-                                    DropdownMenuItem(value: n, child: Text(n)))
-                                .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _selectedNeighborhood = v);
+                          // Mahalle Seçici (Marketin mahalle bazlı min. sepet & kurye ücretleriyle)
+                          Builder(
+                            builder: (context) {
+                              final allowed = store.activeNeighborhoodNames;
+                              if (allowed.isNotEmpty &&
+                                  !allowed.contains(_selectedNeighborhood)) {
+                                _selectedNeighborhood = allowed.first;
                               }
+                              final z =
+                                  store.findZoneRule(_selectedNeighborhood);
+                              final fee = _effectiveDeliveryFee(
+                                  store, cart.subtotal);
+                              final minReq = _effectiveMinOrder(store);
+                              return Column(
+                                children: [
+                                  InkWell(
+                                    onTap: () => _pickNeighborhoodSheet(store),
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 12),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF2F2F7),
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                              CupertinoIcons.location_solid,
+                                              color: _brandPurple,
+                                              size: 20),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  _selectedNeighborhood,
+                                                  style: GoogleFonts.inter(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      fontSize: 13.5),
+                                                ),
+                                                Text(
+                                                  'Min ₺${minReq.toInt()} • Kurye ${fee <= 0 ? "Ücretsiz" : "₺${fee.toInt()}"}${z != null ? " • ~${z.estimatedMinutes} dk" : ""}',
+                                                  style: const TextStyle(
+                                                    fontSize: 11.2,
+                                                    color: Color(0xFF007AFF),
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const Icon(
+                                              CupertinoIcons.chevron_down,
+                                              size: 16,
+                                              color: Colors.black38),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (cart.subtotal < minReq)
+                                    Container(
+                                      width: double.infinity,
+                                      margin: const EdgeInsets.only(top: 8),
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF7ED),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                            color: Colors.orange.shade200),
+                                      ),
+                                      child: Text(
+                                        '⚠️ $_selectedNeighborhood için min. sepet tutarı ₺${minReq.toInt()}. Sipariş için ₺${(minReq - cart.subtotal).toStringAsFixed(2)} daha ürün ekleyin.',
+                                        style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF9A3412)),
+                                      ),
+                                    ),
+                                ],
+                              );
                             },
                           ),
                           const SizedBox(height: 10),
@@ -863,27 +1042,34 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                     // ── Fiyat Özeti ──
                     _sectionCard(
                       title: 'Ödeme Özeti',
-                      child: Column(
-                        children: [
-                          _summaryRow('Ürünler Toplamı',
-                              '${cart.subtotal.toStringAsFixed(2)} ₺'),
-                          _summaryRow(
-                            'Teslimat Ücreti',
-                            cart.deliveryFee <= 0
-                                ? 'ÜCRETSİZ 🎉'
-                                : '${cart.deliveryFee.toStringAsFixed(2)} ₺',
-                            valueColor: cart.deliveryFee <= 0
-                                ? const Color(0xFF10B981)
-                                : null,
-                          ),
-                          const Divider(height: 16),
-                          _summaryRow(
-                            'Genel Toplam',
-                            '${cart.total.toStringAsFixed(2)} ₺',
-                            bold: true,
-                            valueColor: _brandPurple,
-                          ),
-                        ],
+                      child: Builder(
+                        builder: (context) {
+                          final fee =
+                              _effectiveDeliveryFee(store, cart.subtotal);
+                          final grand = _effectiveTotal(store, cart);
+                          return Column(
+                            children: [
+                              _summaryRow('Ürünler Toplamı',
+                                  '${cart.subtotal.toStringAsFixed(2)} ₺'),
+                              _summaryRow(
+                                'Kurye / Teslimat ($_selectedNeighborhood)',
+                                fee <= 0
+                                    ? 'ÜCRETSİZ 🎉'
+                                    : '${fee.toStringAsFixed(2)} ₺',
+                                valueColor: fee <= 0
+                                    ? const Color(0xFF10B981)
+                                    : null,
+                              ),
+                              const Divider(height: 16),
+                              _summaryRow(
+                                'Genel Toplam',
+                                '${grand.toStringAsFixed(2)} ₺',
+                                bold: true,
+                                valueColor: _brandPurple,
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(height: 24),
@@ -918,7 +1104,7 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
                       label: Text(
                         _submitting
                             ? 'Sipariş Oluşturuluyor...'
-                            : 'Siparişi Onayla (${cart.total.toStringAsFixed(2)} ₺)',
+                            : 'Siparişi Onayla (${_effectiveTotal(store, cart).toStringAsFixed(2)} ₺)',
                         style: GoogleFonts.inter(
                             fontWeight: FontWeight.w900, fontSize: 15),
                       ),

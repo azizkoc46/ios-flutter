@@ -28,6 +28,7 @@ class _OrdersScreenState extends State<OrdersScreen>
   final _userId = FirebaseAuth.instance.currentUser?.uid ?? '';
   late TabController _tabController;
   String _searchQuery = '';
+  String _historyRange = 'today'; // today | yesterday | week | month | all
   final _searchController = TextEditingController();
 
   // FIX: StreamSubscription artık saklanıyor
@@ -349,8 +350,8 @@ class _OrdersScreenState extends State<OrdersScreen>
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildOrderList(_activeStatuses),
-          _buildOrderList(_pastStatuses),
+          _buildOrderList(_activeStatuses, isHistory: false),
+          _buildOrderList(_pastStatuses, isHistory: true),
         ],
       ),
     );
@@ -393,7 +394,58 @@ class _OrdersScreenState extends State<OrdersScreen>
     );
   }
 
-  Widget _buildOrderList(List<String> statusFilter) {
+  bool _matchesHistoryRange(DateTime dt) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    switch (_historyRange) {
+      case 'today':
+        return !dt.isBefore(todayStart);
+      case 'yesterday':
+        final yStart = todayStart.subtract(const Duration(days: 1));
+        return !dt.isBefore(yStart) && dt.isBefore(todayStart);
+      case 'week':
+        return !dt.isBefore(todayStart.subtract(const Duration(days: 6)));
+      case 'month':
+        return dt.year == now.year && dt.month == now.month;
+      default:
+        return true;
+    }
+  }
+
+  String _dayHeaderLabel(DateTime dt) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(dt.year, dt.month, dt.day);
+    final s = '${two(dt.day)}.${two(dt.month)}.${dt.year}';
+    if (d == today) return 'Bugün ($s)';
+    if (d == today.subtract(const Duration(days: 1))) return 'Dün ($s)';
+    return s;
+  }
+
+  Widget _historyRangeChip(String label, String key) {
+    final active = _historyRange == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 7),
+      child: ChoiceChip(
+        selected: active,
+        selectedColor: const Color(0xFF007AFF),
+        backgroundColor: Colors.white,
+        side: BorderSide.none,
+        label: Text(
+          label,
+          style: TextStyle(
+            color: active ? Colors.white : const Color(0xFF1C1C1E),
+            fontWeight: FontWeight.w800,
+            fontSize: 12,
+          ),
+        ),
+        onSelected: (_) => setState(() => _historyRange = key),
+      ),
+    );
+  }
+
+  Widget _buildOrderList(List<String> statusFilter, {required bool isHistory}) {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('orders')
@@ -405,12 +457,18 @@ class _OrdersScreenState extends State<OrdersScreen>
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CupertinoActivityIndicator());
         }
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-          return _buildEmptyState();
+
+        DateTime dtOf(QueryDocumentSnapshot doc) {
+          final d = doc.data() as Map<String, dynamic>;
+          final ts = d['orderDate'] ?? d['createdAt'];
+          return ts is Timestamp
+              ? ts.toDate()
+              : DateTime.fromMillisecondsSinceEpoch(0);
         }
 
-        final docs = snapshot.data!.docs.where((doc) {
+        final allDocs = (snapshot.data?.docs ?? []).where((doc) {
           final data = doc.data() as Map<String, dynamic>;
+          if (data['orderType'] == 'market') return false;
           final name =
               (data['customerName'] ?? '').toString().toLowerCase();
           final phone =
@@ -418,13 +476,167 @@ class _OrdersScreenState extends State<OrdersScreen>
           return name.contains(_searchQuery) || phone.contains(_searchQuery);
         }).toList();
 
-        if (docs.isEmpty) return _buildEmptyState();
+        if (!isHistory) {
+          if (allDocs.isEmpty) return _buildEmptyState();
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+            physics: const BouncingScrollPhysics(),
+            itemCount: allDocs.length,
+            itemBuilder: (context, index) => _buildOrderCard(allDocs[index]),
+          );
+        }
 
-        return ListView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        final docs = allDocs
+            .where((doc) => _matchesHistoryRange(dtOf(doc)))
+            .toList();
+
+        double deliveredRevenue = 0;
+        int deliveredCount = 0;
+        int cancelledCount = 0;
+        final grouped = <String, List<QueryDocumentSnapshot>>{};
+        for (final doc in docs) {
+          final m = doc.data() as Map<String, dynamic>;
+          final st = (m['status'] ?? '').toString();
+          final amt = ((m['totalAmount'] ?? 0) as num).toDouble();
+          if (st == 'Teslim Edildi') {
+            deliveredCount++;
+            deliveredRevenue += amt;
+          } else {
+            cancelledCount++;
+          }
+          final dayKey = _dayHeaderLabel(dtOf(doc));
+          grouped.putIfAbsent(dayKey, () => []).add(doc);
+        }
+
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           physics: const BouncingScrollPhysics(),
-          itemCount: docs.length,
-          itemBuilder: (context, index) => _buildOrderCard(docs[index]),
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _historyRangeChip('Bugün', 'today'),
+                  _historyRangeChip('Dün', 'yesterday'),
+                  _historyRangeChip('Son 7 Gün', 'week'),
+                  _historyRangeChip('Bu Ay', 'month'),
+                  _historyRangeChip('Tümü', 'all'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF1C1C1E), Color(0xFF2C2C2E)],
+                ),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Tamamlanan Ciro',
+                            style:
+                                TextStyle(color: Colors.white60, fontSize: 11)),
+                        const SizedBox(height: 3),
+                        Text('₺${deliveredRevenue.toStringAsFixed(0)}',
+                            style: GoogleFonts.inter(
+                                color: const Color(0xFF34C759),
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Teslim Edilen',
+                            style:
+                                TextStyle(color: Colors.white60, fontSize: 11)),
+                        const SizedBox(height: 3),
+                        Text('$deliveredCount Adet',
+                            style: GoogleFonts.inter(
+                                color: Colors.white,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('İptal',
+                            style:
+                                TextStyle(color: Colors.white60, fontSize: 11)),
+                        const SizedBox(height: 3),
+                        Text('$cancelledCount Adet',
+                            style: GoogleFonts.inter(
+                                color: const Color(0xFFFF453A),
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (docs.isEmpty)
+              _buildEmptyState()
+            else
+              ...grouped.entries.map((entry) {
+                double dayTotal = 0;
+                int dayDelivered = 0;
+                for (final doc in entry.value) {
+                  final m = doc.data() as Map<String, dynamic>;
+                  if (m['status'] == 'Teslim Edildi') {
+                    dayDelivered++;
+                    dayTotal += ((m['totalAmount'] ?? 0) as num).toDouble();
+                  }
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                      child: Row(
+                        children: [
+                          Text('📅 ${entry.key}',
+                              style: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13,
+                                  color: const Color(0xFF1C1C1E))),
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF34C759)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '$dayDelivered teslim • ₺${dayTotal.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF047857)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    ...entry.value.map(_buildOrderCard),
+                  ],
+                );
+              }),
+          ],
         );
       },
     );

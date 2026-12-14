@@ -69,7 +69,6 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
   static const Color _igPink = Color(0xFFE1306C);
   static const Color _igPurple = Color(0xFF5851DB);
   static const Color _igOrange = Color(0xFFF77737);
-  static const double _penaltyPerContentTry = 400.0;
 
   late final TabController _tabController;
 
@@ -272,6 +271,14 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
   }) async {
     if (_submitting) return;
     if (!_validateCommonFields()) return;
+    final promo = config.resolvedFreeInstagramPromo;
+    if (isFreeTier && !promo.isCurrentlyActive) {
+      _snack(
+        'Ücretsiz Instagram kampanya süresi sona erdi veya şu an kapalı. Ücretli paketleri seçebilirsiniz.',
+        isError: true,
+      );
+      return;
+    }
     if (!isFreeTier && paidPackage == null) {
       _snack('Lütfen önce bir ücretli reklam paketi seçin.', isError: true);
       return;
@@ -279,11 +286,13 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
 
     final igHandle = _normalizeInstagram(_instagramCtrl.text);
     final now = DateTime.now();
-    final freeEndDate = DateTime(2027, 1, 1);
-    final thirtyDaysLater = now.add(const Duration(days: 30));
-    final effectiveEndDate = isFreeTier && thirtyDaysLater.isAfter(freeEndDate)
+    final freeEndDate = promo.endDate;
+    final durationDays = promo.contractDurationDays;
+    final penaltyTry = promo.penaltyPerContentTry;
+    final periodLater = now.add(Duration(days: durationDays));
+    final effectiveEndDate = isFreeTier && periodLater.isAfter(freeEndDate)
         ? freeEndDate
-        : thirtyDaysLater;
+        : periodLater;
 
     final contractRefCode =
         '${isFreeTier ? 'IG-UCRSZ' : 'IG-PAKET'}-${now.year}-${Random().nextInt(9000) + 1000}';
@@ -303,7 +312,9 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
         paidPackage: paidPackage,
         signedDate: now,
         validUntilDate: effectiveEndDate,
-        penaltyPerContentTry: _penaltyPerContentTry,
+        freeCampaignEndDateStr: promo.formattedEndDate,
+        contractDurationDays: durationDays,
+        penaltyPerContentTry: penaltyTry,
       ),
     );
 
@@ -315,7 +326,7 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
       final contractData = <String, dynamic>{
         'contractCode': contractRefCode,
         'contractType': isFreeTier ? 'free_30_day' : 'paid_package',
-        'contractVersion': 'IG-TR-6502-TBK179-v2026.1',
+        'contractVersion': 'IG-TR-6502-TBK179-v2026.2',
         'userId': user?.uid ?? '',
         'userEmail': user?.email ?? '',
         'businessName': _businessNameCtrl.text.trim(),
@@ -325,21 +336,23 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
         'sector': _sectorCtrl.text.trim(),
         'taxNo': _taxNoCtrl.text.trim(),
         'note': _noteCtrl.text.trim(),
-        'packageId': isFreeTier ? 'free_30_day_2027' : paidPackage!.id,
+        'packageId': isFreeTier ? 'free_${durationDays}d' : paidPackage!.id,
         'packageCategory':
             isFreeTier ? 'Ücretsiz İş Birliği' : paidPackage!.category,
         'packageName': isFreeTier
-            ? 'Ücretsiz 30 Günlük Instagram İş Birliği (01.01.2027\'ye Kadar)'
+            ? 'Ücretsiz $durationDays Günlük Instagram İş Birliği (${promo.formattedEndDate}\'e Kadar)'
             : paidPackage!.name,
-        'periodLabel':
-            isFreeTier ? '30 Gün (01.01.2027 sınırı)' : paidPackage!.periodLabel,
+        'periodLabel': isFreeTier
+            ? '$durationDays Gün (${promo.formattedEndDate} sınırı)'
+            : paidPackage!.periodLabel,
         'netPrice': isFreeTier ? 0.0 : paidPackage!.netPrice,
         'vatRate': isFreeTier ? 0 : paidPackage!.vatRate,
         'totalWithVat': isFreeTier ? 0.0 : paidPackage!.totalWithVat,
-        'penaltyPerContentTry': _penaltyPerContentTry,
+        'penaltyPerContentTry': penaltyTry,
+        'contractDurationDays': durationDays,
         'mandatoryHashtags': ['#işbirliği', '#reklam'],
         'portalInstagram': '@${config.instagramUsername.replaceAll('@', '')}',
-        'freeCampaignEndDate': '01.01.2027',
+        'freeCampaignEndDate': promo.formattedEndDate,
         'validUntil': Timestamp.fromDate(effectiveEndDate),
         'contractAccepted': true,
         'scrolledToBottom': signedResult.scrolledToBottom,
@@ -415,9 +428,11 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
         businessName: _businessNameCtrl.text.trim(),
         packageName: contractData['packageName'].toString(),
         totalText: isFreeTier
-            ? 'Ücretsiz (01.01.2027\'ye kadar / 30 Gün)'
+            ? 'Ücretsiz (${promo.formattedEndDate} tarihine kadar / $durationDays Gün)'
             : '₺${paidPackage!.totalWithVat.toStringAsFixed(2)} (${paidPackage.vatRate > 0 ? 'KDV Dahil' : 'Net'})',
         whatsappPhone: config.whatsappPhone,
+        durationDays: durationDays,
+        penaltyTry: penaltyTry.toInt(),
       );
     } catch (e) {
       _snack('Sözleşme kaydedilemedi: $e', isError: true);
@@ -434,6 +449,8 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
     required String packageName,
     required String totalText,
     required String whatsappPhone,
+    int durationDays = 30,
+    int penaltyTry = 400,
   }) {
     final summaryText = 'Merhaba Pazarcık Portal,\n'
         'Instagram Reklam ve İş Birliği Sözleşmesini okudum ve dijital olarak onayladım.\n\n'
@@ -442,7 +459,7 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
         '• Instagram: $instagramUsername\n'
         '• Paket/Tür: $packageName\n'
         '• Tutar/Dönem: $totalText\n'
-        '• #işbirliği ve #reklam zorunluluğunu, 30 günlük süre ve gönderi/hikaye başına 400 TL cayma bedelini onaylıyorum.';
+        '• #işbirliği ve #reklam zorunluluğunu, $durationDays günlük süreyi ve gönderi/hikaye başına $penaltyTry TL cayma bedelini onaylıyorum.';
 
     showDialog(
       context: context,
@@ -549,92 +566,106 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF5F6FA);
 
-    return Scaffold(
-      backgroundColor: bg,
-      appBar: AppBar(
-        backgroundColor: isDark ? const Color(0xFF131B2E) : Colors.white,
-        foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
-        elevation: 0.5,
-        title: Text(
-          'Instagram Reklam Sözleşmesi',
-          style: GoogleFonts.inter(fontWeight: FontWeight.w900, fontSize: 16.5),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Sözleşme Linkini Kopyala',
-            icon: const Icon(CupertinoIcons.share, color: _igPink),
-            onPressed: () {
-              const url =
-                  'https://pazarcik-portal-7faf2.web.app/instagram-sozlesme';
-              Clipboard.setData(const ClipboardData(text: url));
-              _snack('🔗 Instagram Sözleşme bağlantısı kopyalandı:\n$url');
-            },
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabController,
-          indicatorColor: _igPink,
-          indicatorWeight: 3,
-          labelColor: _igPink,
-          unselectedLabelColor: isDark ? Colors.white60 : Colors.black54,
-          labelStyle:
-              GoogleFonts.inter(fontWeight: FontWeight.w900, fontSize: 13),
-          tabs: const [
-            Tab(
-              icon: Icon(Icons.card_giftcard_rounded, size: 19),
-              text: 'Ücretsiz İş Birliği (30 Gün)',
+    return StreamBuilder<AdConfigModel>(
+      stream: MerchantAdService.instance.streamConfig(),
+      builder: (context, snap) {
+        final config = snap.data ??
+            const AdConfigModel(
+              whatsappPhone: '0546 466 4646',
+              supportPhone: '0546 466 4646',
+              instagramUsername: 'pazarcikportal',
+              vatRate: 18,
+              periodDiscounts: {1: 0, 3: 15, 6: 25, 12: 35},
+              packages: MerchantAdService.defaultPackages,
+              restaurantPackage: MerchantAdService.defaultRestaurantPackage,
+              singleServices: MerchantAdService.defaultSingleServices,
+              policyTitle: 'Adil ve Şeffaf Reklam Politikası',
+              policyText: '',
+            );
+
+        final freePromo = config.resolvedFreeInstagramPromo;
+        final freeActive = freePromo.isCurrentlyActive;
+        final paidPackages = _buildPaidPackages(config);
+        if (_selectedPaidPackageId == null && paidPackages.isNotEmpty) {
+          _selectedPaidPackageId = paidPackages.first.id;
+        }
+        final selectedPaid = paidPackages.firstWhere(
+          (p) => p.id == _selectedPaidPackageId,
+          orElse: () => paidPackages.first,
+        );
+
+        return Scaffold(
+          backgroundColor: bg,
+          appBar: AppBar(
+            backgroundColor: isDark ? const Color(0xFF131B2E) : Colors.white,
+            foregroundColor: isDark ? Colors.white : const Color(0xFF0F172A),
+            elevation: 0.5,
+            title: Text(
+              'Instagram Reklam Sözleşmesi',
+              style:
+                  GoogleFonts.inter(fontWeight: FontWeight.w900, fontSize: 16.5),
             ),
-            Tab(
-              icon: Icon(Icons.workspace_premium_rounded, size: 19),
-              text: 'Ücretli Paket Sözleşmesi',
-            ),
-          ],
-        ),
-      ),
-      body: StreamBuilder<AdConfigModel>(
-        stream: MerchantAdService.instance.streamConfig(),
-        builder: (context, snap) {
-          final config = snap.data ??
-              const AdConfigModel(
-                whatsappPhone: '0546 466 4646',
-                supportPhone: '0546 466 4646',
-                instagramUsername: 'pazarcikportal',
-                vatRate: 18,
-                periodDiscounts: {1: 0, 3: 15, 6: 25, 12: 35},
-                packages: MerchantAdService.defaultPackages,
-                restaurantPackage: MerchantAdService.defaultRestaurantPackage,
-                singleServices: MerchantAdService.defaultSingleServices,
-                policyTitle: 'Adil ve Şeffaf Reklam Politikası',
-                policyText: '',
-              );
-
-          final paidPackages = _buildPaidPackages(config);
-          if (_selectedPaidPackageId == null && paidPackages.isNotEmpty) {
-            _selectedPaidPackageId = paidPackages.first.id;
-          }
-          final selectedPaid = paidPackages.firstWhere(
-            (p) => p.id == _selectedPaidPackageId,
-            orElse: () => paidPackages.first,
-          );
-
-          return TabBarView(
-            controller: _tabController,
-            children: [
-              // ── TAB 1: ÜCRETSİZ 30 GÜNLÜK İŞ BİRLİĞİ ──
-              _buildFreeTab(context, config, isDark),
-
-              // ── TAB 2: ÜCRETLİ PAKET SÖZLEŞMESİ ──
-              _buildPaidTab(context, config, paidPackages, selectedPaid, isDark),
+            actions: [
+              IconButton(
+                tooltip: 'Sözleşme Linkini Kopyala',
+                icon: const Icon(CupertinoIcons.share, color: _igPink),
+                onPressed: () {
+                  const url =
+                      'https://pazarcik-portal-7faf2.web.app/instagram-sozlesme';
+                  Clipboard.setData(const ClipboardData(text: url));
+                  _snack('🔗 Instagram Sözleşme bağlantısı kopyalandı:\n$url');
+                },
+              ),
             ],
-          );
-        },
-      ),
+            bottom: freeActive
+                ? TabBar(
+                    controller: _tabController,
+                    indicatorColor: _igPink,
+                    indicatorWeight: 3,
+                    labelColor: _igPink,
+                    unselectedLabelColor:
+                        isDark ? Colors.white60 : Colors.black54,
+                    labelStyle: GoogleFonts.inter(
+                        fontWeight: FontWeight.w900, fontSize: 13),
+                    tabs: [
+                      Tab(
+                        icon: const Icon(Icons.card_giftcard_rounded, size: 19),
+                        text:
+                            'Ücretsiz (${freePromo.contractDurationDays} Gün)',
+                      ),
+                      const Tab(
+                        icon: Icon(Icons.workspace_premium_rounded, size: 19),
+                        text: 'Ücretli Paket Sözleşmesi',
+                      ),
+                    ],
+                  )
+                : null,
+          ),
+          body: freeActive
+              ? TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildFreeTab(context, config, isDark),
+                    _buildPaidTab(
+                        context, config, paidPackages, selectedPaid, isDark),
+                  ],
+                )
+              // Yönetici ücretsiz kampanyayı kapattıysa veya süresi dolduysa ücretsiz sekme tamamen kaybolur!
+              : _buildPaidTab(
+                  context, config, paidPackages, selectedPaid, isDark),
+        );
+      },
     );
   }
 
   Widget _buildFreeTab(
       BuildContext context, AdConfigModel config, bool isDark) {
     final portalIg = '@${config.instagramUsername.replaceAll('@', '')}';
+    final promo = config.resolvedFreeInstagramPromo;
+    final endStr = promo.formattedEndDate;
+    final days = promo.contractDurationDays;
+    final penalty = promo.penaltyPerContentTry.toInt();
+
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
@@ -662,9 +693,9 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
                       color: Colors.white.withValues(alpha: 0.2),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Text(
-                      '01.01.2027\'YE KADAR ÜCRETSİZ • 30 GÜNLÜK İŞ BİRLİĞİ',
-                      style: TextStyle(
+                    child: Text(
+                      '$endStr TARİHİNE KADAR ÜCRETSİZ • $days GÜNLÜK İŞ BİRLİĞİ',
+                      style: const TextStyle(
                         color: Colors.white,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w900,
@@ -694,7 +725,7 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
             ),
             const SizedBox(height: 14),
 
-            // 5 Temel Şart Özeti Kartı
+            // 5 Temel Şart Özeti Kartı (Yönetici ayarlarıyla canlı güncellenir)
             _card(
               isDark: isDark,
               child: Column(
@@ -711,20 +742,20 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
                   const SizedBox(height: 10),
                   _termBullet(
                     '📅',
-                    'Ücretsiz Dönem ve Süre (01.01.2027)',
-                    'Paylaşımlarımız 01.01.2027 tarihine kadar ücretsizdir. Bugün yapılan anlaşmalar da 01.01.2027 tarihine kadar geçerlidir ve kalan süre bazında işlem görür.',
+                    'Ücretsiz Dönem ve Süre ($endStr)',
+                    'Paylaşımlarımız $endStr tarihine kadar ücretsizdir. Bugün yapılan anlaşmalar da $endStr tarihine kadar geçerlidir ve kalan süre bazında işlem görür.',
                     isDark,
                   ),
                   _termBullet(
                     '💼',
                     'Sonraki Dönem Politikası',
-                    '01.01.2027 sonrasında uygulanacak fiyat politikası henüz oluşturulmamıştır; dönem sonunda ayrıca duyurulacaktır.',
+                    '$endStr sonrasında uygulanacak fiyat politikası henüz oluşturulmamıştır; dönem sonunda ayrıca duyurulacaktır.',
                     isDark,
                   ),
                   _termBullet(
                     '🤝',
-                    '30 Günlük Onay ve Etiketleme Zorunluluğu',
-                    'Taraflar arasında 30 günlük onay/işleyiş anlaşması sağlanır. Bu 30 gün içinde yapılan paylaşımlarda $portalIg hesabını iş birliği (Collab) veya etiket olarak eklemeniz ve yayında tutmanız gerekir.',
+                    '$days Günlük Onay ve Etiketleme Zorunluluğu',
+                    'Taraflar arasında $days günlük onay/işleyiş anlaşması sağlanır. Bu $days gün içinde yapılan paylaşımlarda $portalIg hesabını iş birliği (Collab) veya etiket olarak eklemeniz ve yayında tutmanız gerekir.',
                     isDark,
                   ),
                   _termBullet(
@@ -735,8 +766,8 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
                   ),
                   _termBullet(
                     '🚨',
-                    'İptal ve Cayma Bedeli (400 TL / İçerik)',
-                    '30 günlük süre dolmadan tek taraflı iptal edilen, kaldırılan, arşivlenen veya etiketi silinen her bir gönderi veya hikaye başına 400 TL cayma bedeli / cezai şart uygulanır (6098 sy. TBK m. 179).',
+                    'İptal ve Cayma Bedeli ($penalty TL / İçerik)',
+                    '$days günlük süre dolmadan tek taraflı iptal edilen, kaldırılan, arşivlenen veya etiketi silinen her bir gönderi veya hikaye başına $penalty TL cayma bedeli / cezai şart uygulanır (6098 sy. TBK m. 179).',
                     isDark,
                     highlightRed: true,
                   ),
@@ -765,7 +796,7 @@ class _InstagramAdContractPageState extends State<InstagramAdContractPage>
                 label: Text(
                   _submitting
                       ? 'Kaydediliyor...'
-                      : 'Ücretsiz 30 Günlük Sözleşmeyi Oku ve İmzala',
+                      : 'Ücretsiz $days Günlük Sözleşmeyi Oku ve İmzala',
                   style: GoogleFonts.inter(
                       fontWeight: FontWeight.w900, fontSize: 13.5),
                 ),
@@ -1631,6 +1662,8 @@ class _InstagramLegalContractDialog extends StatefulWidget {
   final _SelectablePaidPackage? paidPackage;
   final DateTime signedDate;
   final DateTime validUntilDate;
+  final String freeCampaignEndDateStr;
+  final int contractDurationDays;
   final double penaltyPerContentTry;
 
   const _InstagramLegalContractDialog({
@@ -1645,6 +1678,8 @@ class _InstagramLegalContractDialog extends StatefulWidget {
     required this.paidPackage,
     required this.signedDate,
     required this.validUntilDate,
+    required this.freeCampaignEndDateStr,
+    required this.contractDurationDays,
     required this.penaltyPerContentTry,
   });
 
@@ -1858,9 +1893,10 @@ class _InstagramLegalContractDialogState
                               _row('Sektör', widget.sector),
                             if (widget.isFreeTier) ...[
                               _row('Sözleşme Türü',
-                                  'Ücretsiz 30 Günlük İş Birliği'),
-                              _row('Ücretsiz Dönem Sınırı', '01.01.2027'),
-                              _row('30 Günlük Bitiş',
+                                  'Ücretsiz ${widget.contractDurationDays} Günlük İş Birliği'),
+                              _row('Ücretsiz Dönem Sınırı',
+                                  widget.freeCampaignEndDateStr),
+                              _row('${widget.contractDurationDays} Günlük Bitiş',
                                   _fmtDate(widget.validUntilDate)),
                             ] else if (widget.paidPackage != null) ...[
                               _row('Seçili Paket', widget.paidPackage!.name,
@@ -1890,9 +1926,9 @@ class _InstagramLegalContractDialogState
                       ),
                       if (widget.isFreeTier)
                         _article(
-                          'MADDE 2 — ÜCRETSİZ DÖNEM, 01.01.2027 SINIRI VE SONRAKİ DÖNEM',
-                          '1) Ücretsiz Dönem: İşbu sözleşme kapsamındaki tanıtım paylaşımları 01.01.2027 tarihine kadar ÜCRETSİZ olarak gerçekleştirilir. Bugün (${_fmtDate(widget.signedDate)}) onaylanan anlaşma 30 (otuz) gün süreyle ve en fazla 01.01.2027 tarihine kadar kalan süre bazında geçerlidir.\n\n'
-                          '2) Sonraki Dönem Fiyat Politikası: 01.01.2027 sonrasında uygulanacak ücretlendirme ve fiyat politikası henüz oluşturulmamıştır. Bu tarih sonrasında ücretsiz paylaşım taahhüdü kendiliğinden sona erer ve yeni dönem koşulları taraflarca ayrıca belirlenir.',
+                          'MADDE 2 — ÜCRETSİZ DÖNEM, ${widget.freeCampaignEndDateStr} SINIRI VE SONRAKİ DÖNEM',
+                          '1) Ücretsiz Dönem: İşbu sözleşme kapsamındaki tanıtım paylaşımları ${widget.freeCampaignEndDateStr} tarihine kadar ÜCRETSİZ olarak gerçekleştirilir. Bugün (${_fmtDate(widget.signedDate)}) onaylanan anlaşma ${widget.contractDurationDays} gün süreyle ve en fazla ${widget.freeCampaignEndDateStr} tarihine kadar kalan süre bazında geçerlidir.\n\n'
+                          '2) Sonraki Dönem Fiyat Politikası: ${widget.freeCampaignEndDateStr} sonrasında uygulanacak ücretlendirme ve fiyat politikası henüz oluşturulmamıştır. Bu tarih sonrasında ücretsiz paylaşım taahhüdü kendiliğinden sona erer ve yeni dönem koşulları taraflarca ayrıca belirlenir.',
                         )
                       else
                         _article(
@@ -1902,8 +1938,8 @@ class _InstagramLegalContractDialogState
                           'Hizmetin ifasına başlanması ve reklam/vitrin yayınının devreye alınması ile birlikte, 6502 sayılı Kanun ve Mesafeli Sözleşmeler Yönetmeliği m. 15/1-(h) uyarınca tüketicinin/işletmenin onayıyla ifasına başlanan dijital reklam hizmetlerinde keyfi cayma ve bedel iadesi yapılamaz.',
                         ),
                       _article(
-                        'MADDE 3 — 30 GÜNLÜK YAYIN, İŞ BİRLİĞİ (COLLAB) VE ETİKETLEME YÜKÜMLÜLÜĞÜ',
-                        'Taraflar arasında 30 günlük onay ve işleyiş süresi kararlaştırılmıştır. İşletme (${widget.instagramUsername}), bu 30 günlük süre boyunca sözleşme kapsamında yapılan ortak veya yönlendirilen tüm paylaşımlarda Pazarcık Portal\'ı (${widget.portalInstagram}) iş birliği (Instagram Collab) veya görünür etiket olarak eklemeyi, kabul edilen ortak gönderilerden ayrılmamayı ve paylaşımları süre dolmadan yayından kaldırmamayı/arşivlememeyi taahhüt eder.',
+                        'MADDE 3 — ${widget.contractDurationDays} GÜNLÜK YAYIN, İŞ BİRLİĞİ (COLLAB) VE ETİKETLEME YÜKÜMLÜLÜĞÜ',
+                        'Taraflar arasında ${widget.contractDurationDays} günlük onay ve işleyiş süresi kararlaştırılmıştır. İşletme (${widget.instagramUsername}), bu ${widget.contractDurationDays} günlük süre boyunca sözleşme kapsamında yapılan ortak veya yönlendirilen tüm paylaşımlarda Pazarcık Portal\'ı (${widget.portalInstagram}) iş birliği (Instagram Collab) veya görünür etiket olarak eklemeyi, kabul edilen ortak gönderilerden ayrılmamayı ve paylaşımları süre dolmadan yayından kaldırmamayı/arşivlememeyi taahhüt eder.',
                       ),
                       _article(
                         'MADDE 4 — TİCARET BAKANLIĞI YASAL ZORUNLULUĞU (#işbirliği ve #reklam)',
@@ -1912,8 +1948,8 @@ class _InstagramLegalContractDialogState
                       ),
                       _article(
                         'MADDE 5 — ERKEN İPTAL, KALDIRMA VE CAYMA BEDELİ / CEZAİ ŞART (6098 SY. TBK m. 179-182 & 6102 SY. TTK m. 22)',
-                        '1) 30 (otuz) günlük anlaşma süresi dolmadan İşletme tarafından haklı bir yasal sebep olmaksızın sözleşmenin tek taraflı iptal edilmesi, yayınlanan ortak gönderinin (Post/Reels) veya hikayenin (Story) silinmesi, arşivlenmesi, iş birliğinden (Collab) çıkılması yahut ${widget.portalInstagram} etiketinin kaldırılması hâlinde CAYMA BEDELİ (CEZAİ ŞART) uygulanır.\n\n'
-                        '2) Cayma Bedeli Tutarı: İhlal edilen, erken kaldırılan veya iptal edilen HER BİR GÖNDERİ VEYA HİKAYE BAŞINA $penalty TL (Dört Yüz Türk Lirası) cezai şart ödenmesi taraflarca kabul edilmiştir.\n\n'
+                        '1) ${widget.contractDurationDays} günlük anlaşma süresi dolmadan İşletme tarafından haklı bir yasal sebep olmaksızın sözleşmenin tek taraflı iptal edilmesi, yayınlanan ortak gönderinin (Post/Reels) veya hikayenin (Story) silinmesi, arşivlenmesi, iş birliğinden (Collab) çıkılması yahut ${widget.portalInstagram} etiketinin kaldırılması hâlinde CAYMA BEDELİ (CEZAİ ŞART) uygulanır.\n\n'
+                        '2) Cayma Bedeli Tutarı: İhlal edilen, erken kaldırılan veya iptal edilen HER BİR GÖNDERİ VEYA HİKAYE BAŞINA $penalty TL cezai şart ödenmesi taraflarca kabul edilmiştir.\n\n'
                         '3) İşbu cezai şart 6098 sayılı Türk Borçlar Kanunu m. 179-182 ve ticari işletmeler bakımından 6102 sayılı Türk Ticaret Kanunu m. 22 hükümleri kapsamında geçerli ve bağlayıcıdır. Ödenmemesi hâlinde 2004 sayılı İcra ve İflas Kanunu uyarınca ilamsız icra takibi başlatılabilir.',
                       ),
                       _article(
@@ -1982,7 +2018,7 @@ class _InstagramLegalContractDialogState
                           Expanded(
                             child: Text(
                               _reachedBottom
-                                  ? 'Sözleşmeyi sonuna kadar okudum; #işbirliği ve #reklam zorunluluğunu, 30 günlük süreyi, gönderi/hikaye başına $penalty TL cayma bedelini ve tüm hukuki şartları "Onaylıyorum" iradesiyle kabul ediyorum.'
+                                  ? 'Sözleşmeyi sonuna kadar okudum; #işbirliği ve #reklam zorunluluğunu, ${widget.contractDurationDays} günlük süreyi, gönderi/hikaye başına $penalty TL cayma bedelini ve tüm hukuki şartları "Onaylıyorum" iradesiyle kabul ediyorum.'
                                   : 'Onaylamak için sözleşme metnini sonuna kadar okuyup kaydırın.',
                               style: TextStyle(
                                 fontSize: 11.6,

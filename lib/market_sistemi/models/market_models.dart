@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:pazarcik_portal/esnaf_sistemi/lib/utils/delivery_neighborhoods.dart';
 import '../market_categories.dart';
 
 class MarketStore {
@@ -32,6 +33,7 @@ class MarketStore {
   final String promoMonthKey;
   final List<String> monthlyUsedPromoProductIds;
   final DateTime? promoPackageExpiresAt;
+  final List<DeliveryZoneRule> deliveryZones;
 
   const MarketStore({
     required this.id,
@@ -64,7 +66,27 @@ class MarketStore {
     this.promoMonthKey = '',
     this.monthlyUsedPromoProductIds = const [],
     this.promoPackageExpiresAt,
+    this.deliveryZones = const [],
   });
+
+  /// Seçilen mahalle için tanımlı özel kuralı bulur (yoksa null).
+  DeliveryZoneRule? findZoneRule(String? neighborhood) {
+    if (neighborhood == null || neighborhood.trim().isEmpty) return null;
+    final t = neighborhood.trim();
+    for (final z in deliveryZones) {
+      if (z.neighborhood == t && z.isActive) return z;
+    }
+    return null;
+  }
+
+  /// Marketin aktif teslimat mahalle listesi (özel tanımlanmadıysa tüm Pazarcık mahalleleri).
+  List<String> get activeNeighborhoodNames {
+    final active = deliveryZones.where((z) => z.isActive).toList();
+    if (active.isNotEmpty) {
+      return active.map((z) => z.neighborhood).toList()..sort();
+    }
+    return List.of(pazarcikDeliveryNeighborhoods);
+  }
 
   static String currentMonthKey([DateTime? now]) {
     final dt = now ?? DateTime.now();
@@ -149,6 +171,8 @@ class MarketStore {
       promoPackageExpiresAt: d['promoPackageExpiresAt'] is Timestamp
           ? (d['promoPackageExpiresAt'] as Timestamp).toDate()
           : null,
+      deliveryZones:
+          readDeliveryZoneRules(d['deliveryZones'], onlyActive: false),
     );
   }
 

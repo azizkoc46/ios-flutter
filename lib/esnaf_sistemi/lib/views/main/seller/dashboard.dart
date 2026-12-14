@@ -137,10 +137,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           });
         }
       }
-      if (!enabled) _showNotificationWarningOnce();
     } catch (e) {
       debugPrint("Bildirim durumu çekilemedi: $e");
-      _showNotificationWarningOnce();
     }
   }
 
@@ -521,71 +519,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     fontWeight: FontWeight.w600)),
                           ],
                         ),
-                        // CANLI BİLDİRİM İKONU BURADA
-                        _buildNotificationBell(),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // 🔔 CANLI SESLİ SİPARİŞ BİLDİRİM ÇUBUĞU + OTOMATİK POP-UP + ZİL TESTİ
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: SellerNotificationBanner(
-                      sellerUid: currentUserId,
-                      onOpenOrdersTap: () => Navigator.push(
-                        context,
-                        CupertinoPageRoute(builder: (_) => const OrdersScreen()),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // 🔥 ŞIK BİLDİRİM AÇ/KAPAT ANAHTARI
-                SliverPadding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                  sliver: SliverToBoxAdapter(
-                    child: Container(
-                      decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(22),
-                          boxShadow: [
-                            BoxShadow(
-                                color: Colors.black.withOpacity(0.035),
-                                blurRadius: 16,
-                                offset: const Offset(0, 5))
-                          ]),
-                      child: ListTile(
-                        leading: SizedBox(
-                          width: 40,
-                          height: 40,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: trendyolOrange.withOpacity(0.14),
-                              borderRadius: BorderRadius.circular(13),
+                        // SAĞ ÜSTTE ŞIK ZİL AÇ/KAPAT BUTONU (İLK GİRİŞTE 1 KEZ SORAR)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SellerNotificationAppBarBell(
+                              sellerUid: currentUserId,
+                              onOpenOrdersTap: () => Navigator.push(
+                                context,
+                                CupertinoPageRoute(
+                                    builder: (_) => const OrdersScreen()),
+                              ),
                             ),
-                            child: const Icon(CupertinoIcons.bell_fill,
-                                color: trendyolOrange, size: 20),
-                          ),
+                            const SizedBox(width: 4),
+                            _buildNotificationBell(),
+                          ],
                         ),
-                        title: Text(
-                          "Yeni Sipariş Bildirimleri",
-                          style: GoogleFonts.inter(
-                              fontWeight: FontWeight.w800, fontSize: 14),
-                        ),
-                        subtitle: Text(
-                          "Zil sesini açıp kapatın",
-                          style: GoogleFonts.inter(
-                              fontSize: 12, color: Colors.black54),
-                        ),
-                        trailing: CupertinoSwitch(
-                          value: isNotificationEnabled,
-                          activeColor: const Color(0xFF34C759),
-                          onChanged: _toggleNotification,
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
