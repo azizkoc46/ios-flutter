@@ -31,6 +31,7 @@ import 'package:pazarcik_portal/views/institution_cek_gonder_desk_page.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/courier/courier_orders_screen.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/services/courier_service.dart';
 import 'package:pazarcik_portal/business/merchant_ad_packages_page.dart';
+import 'package:pazarcik_portal/business/instagram_ad_contract_page.dart';
 import 'package:pazarcik_portal/market_sistemi/views/market_application_page.dart';
 import 'package:pazarcik_portal/market_sistemi/views/market_seller_dashboard.dart';
 
@@ -926,6 +927,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ),
                   ),
+                  _menuItem(
+                    Icons.gavel_rounded,
+                    "Instagram Reklam Sözleşmesi",
+                    isDark: isDark,
+                    color: const Color(0xFFE1306C),
+                    trailingText: "30 Gün / Paket",
+                    onTap: () => Navigator.push(
+                      context,
+                      CupertinoPageRoute(
+                        builder: (_) => const InstagramAdContractPage(),
+                      ),
+                    ),
+                  ),
                   _menuItem(Icons.add_business_outlined, "İşletmemi Ekle",
                       isDark: isDark,
                       color: const Color(0xFF004D40),
@@ -1066,6 +1080,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       isDark: isDark,
                       color: Colors.orange,
                       onTap: _showNotificationCategoryDialog),
+                  const Divider(height: 1, indent: 50),
+                  // Instagram Reklam & İş Birliği Sözleşmesi (Ayarlar içinden hızlı erişim)
+                  _menuItem(
+                    Icons.verified_user_outlined,
+                    "Instagram Reklam Sözleşmesi",
+                    isDark: isDark,
+                    color: const Color(0xFFE1306C),
+                    trailingText: "Ücretsiz / Ücretli",
+                    onTap: () => Navigator.push(
+                      context,
+                      CupertinoPageRoute(
+                        builder: (_) => const InstagramAdContractPage(),
+                      ),
+                    ),
+                  ),
                 ]),
 
                 const SizedBox(height: 25),

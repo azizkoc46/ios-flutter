@@ -27,6 +27,11 @@ class MarketStore {
   final String ibanHolderName;
   final String workingHours;
   final String status; // active | pending | suspended
+  final int promoExtraQuota; // 0: ücretsiz (1 hak), 3: 1+3 (4 hak), 5: 1+5 (6 hak)
+  final String promoPackageName;
+  final String promoMonthKey;
+  final List<String> monthlyUsedPromoProductIds;
+  final DateTime? promoPackageExpiresAt;
 
   const MarketStore({
     required this.id,
@@ -54,7 +59,43 @@ class MarketStore {
     required this.ibanHolderName,
     required this.workingHours,
     required this.status,
+    this.promoExtraQuota = 0,
+    this.promoPackageName = 'Ücretsiz (Aylık 1 Hak)',
+    this.promoMonthKey = '',
+    this.monthlyUsedPromoProductIds = const [],
+    this.promoPackageExpiresAt,
   });
+
+  static String currentMonthKey([DateTime? now]) {
+    final dt = now ?? DateTime.now();
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+  }
+
+  /// Geçerli ek paket hakkı (süresi dolmadıysa 3 veya 5, aksi halde 0).
+  int get effectiveExtraQuota {
+    if (promoExtraQuota <= 0) return 0;
+    if (promoPackageExpiresAt != null &&
+        promoPackageExpiresAt!.isBefore(DateTime.now())) {
+      return 0;
+    }
+    return promoExtraQuota;
+  }
+
+  /// Toplam aylık Fırsat & Öne Çıkan ürün hakkı (Ücretsiz 1 + Ek Paket).
+  int get monthlyPromoLimit => 1 + effectiveExtraQuota;
+
+  /// Aktif ayda Fırsat/Öne Çıkan olarak kullanılmış ürün ID listesi.
+  List<String> get activeMonthUsedPromoIds {
+    if (promoMonthKey != currentMonthKey()) return const [];
+    return monthlyUsedPromoProductIds;
+  }
+
+  String get effectivePromoPackageLabel {
+    final extra = effectiveExtraQuota;
+    if (extra >= 5) return '1+5 Paketi (Aylık 6 Hak • 500 ₺)';
+    if (extra >= 3) return '1+3 Paketi (Aylık 4 Hak • 250 ₺)';
+    return 'Ücretsiz Plan (Aylık 1 Hak)';
+  }
 
   bool get hasValidIban =>
       acceptIban && ibanNumber.replaceAll(' ', '').length >= 16;
@@ -96,6 +137,18 @@ class MarketStore {
       ibanHolderName: (d['ibanHolderName'] ?? '').toString(),
       workingHours: (d['workingHours'] ?? '08:00 - 23:30').toString(),
       status: (d['status'] ?? 'active').toString(),
+      promoExtraQuota: asI(d['promoExtraQuota'], 0),
+      promoPackageName:
+          (d['promoPackageName'] ?? 'Ücretsiz (Aylık 1 Hak)').toString(),
+      promoMonthKey: (d['promoMonthKey'] ?? '').toString(),
+      monthlyUsedPromoProductIds:
+          (d['monthlyUsedPromoProductIds'] as List?)
+                  ?.map((e) => e.toString())
+                  .toList() ??
+              const [],
+      promoPackageExpiresAt: d['promoPackageExpiresAt'] is Timestamp
+          ? (d['promoPackageExpiresAt'] as Timestamp).toDate()
+          : null,
     );
   }
 

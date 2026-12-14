@@ -14,6 +14,7 @@ import '../market_categories.dart';
 import '../models/market_models.dart';
 import '../services/barcode_ai_service.dart';
 import '../widgets/barcode_scanner_modal.dart';
+import '../widgets/market_promo_packages_sheet.dart';
 
 /// Gelişmiş Online Market Esnaf Yönetim Paneli
 ///
@@ -702,6 +703,95 @@ class _SellerProductsTabState extends State<_SellerProductsTab> {
             ),
           ),
 
+          // Aylık Fırsat & Öne Çıkan Kota Şeridi (Aylık 1 ücretsiz, +3=250₺, +5=500₺)
+          StreamBuilder<DocumentSnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('markets')
+                .doc(widget.marketId)
+                .snapshots(),
+            builder: (context, mSnap) {
+              final store = (mSnap.hasData && mSnap.data!.exists)
+                  ? MarketStore.fromDoc(mSnap.data!)
+                  : null;
+              final limit = store?.monthlyPromoLimit ?? 1;
+              final used = store?.activeMonthUsedPromoIds.length ?? 0;
+              final isFull = used >= limit;
+
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: isFull
+                        ? const Color(0xFFFFF7ED)
+                        : const Color(0xFFF3E8FF),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: isFull
+                          ? Colors.orange.shade300
+                          : const Color(0xFFDDD6FE),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(isFull ? '🔒' : '⚡',
+                          style: const TextStyle(fontSize: 16)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Aylık Fırsat & Öne Çıkan Hakkınız: $used / $limit',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w900,
+                                color: isFull
+                                    ? const Color(0xFF9A3412)
+                                    : const Color(0xFF4C1D95),
+                              ),
+                            ),
+                            Text(
+                              store?.effectivePromoPackageLabel ??
+                                  'Ücretsiz Plan (Aylık 1 Hak)',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Colors.black54,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => MarketPromoPackagesSheet.show(
+                          context,
+                          marketId: widget.marketId,
+                          store: store,
+                          usedThisMonth: used,
+                        ),
+                        style: TextButton.styleFrom(
+                          backgroundColor: const Color(0xFF5D3EBC),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9)),
+                        ),
+                        child: const Text('Hak Artır',
+                            style: TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w900)),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+
           // Arama
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
@@ -1163,6 +1253,52 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
 
     setState(() => _saving = true);
     try {
+      // 🔒 AYLIK FIRSAT & ÖNE ÇIKAN KOTA DENETİMİ (Ücretsiz 1, +3=250₺, +5=500₺)
+      final wantsPromo = _isDeal || _isFeatured;
+      MarketStore? currentStore;
+      Set<String> usedPromoIds = <String>{};
+      final monthKey = MarketStore.currentMonthKey();
+
+      if (wantsPromo) {
+        final mDoc = await FirebaseFirestore.instance
+            .collection('markets')
+            .doc(widget.marketId)
+            .get();
+        if (mDoc.exists) {
+          currentStore = MarketStore.fromDoc(mDoc);
+          usedPromoIds.addAll(currentStore.activeMonthUsedPromoIds);
+        }
+        final existingPromosSnap = await FirebaseFirestore.instance
+            .collection('market_products')
+            .where('marketId', isEqualTo: widget.marketId)
+            .limit(300)
+            .get();
+        for (final pd in existingPromosSnap.docs) {
+          final pm = pd.data();
+          if (pm['isDeal'] == true || pm['isFeatured'] == true) {
+            usedPromoIds.add(pd.id);
+          }
+        }
+
+        final limit = currentStore?.monthlyPromoLimit ?? 1;
+        final alreadyCounted = widget.existing != null &&
+            usedPromoIds.contains(widget.existing!.id);
+        if (!alreadyCounted && usedPromoIds.length >= limit) {
+          if (mounted) {
+            setState(() => _saving = false);
+            await MarketPromoPackagesSheet.show(
+              context,
+              marketId: widget.marketId,
+              store: currentStore,
+              usedThisMonth: usedPromoIds.length,
+              limitWarningText:
+                  'Bu ayki Fırsat & Öne Çıkan ürün hakkınız doldu (${usedPromoIds.length}/$limit). Her markete aylık 1 hak ücretsizdir. Daha fazla ürün eklemek için 1+3 Hak (250 ₺/Ay) veya 1+5 Hak (500 ₺/Ay) paketini seçebilirsiniz.',
+            );
+          }
+          return;
+        }
+      }
+
       final data = <String, dynamic>{
         'marketId': widget.marketId,
         'ownerId': widget.marketId,
@@ -1193,12 +1329,29 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
       };
 
       final col = FirebaseFirestore.instance.collection('market_products');
+      late final String savedProductId;
       if (widget.existing != null) {
-        await col.doc(widget.existing!.id).set(data, SetOptions(merge: true));
+        savedProductId = widget.existing!.id;
+        await col.doc(savedProductId).set(data, SetOptions(merge: true));
       } else {
         data['salesCount'] = 0;
         data['createdAt'] = FieldValue.serverTimestamp();
-        await col.add(data);
+        final newDoc = await col.add(data);
+        savedProductId = newDoc.id;
+      }
+
+      if (wantsPromo) {
+        usedPromoIds.add(savedProductId);
+        try {
+          await FirebaseFirestore.instance
+              .collection('markets')
+              .doc(widget.marketId)
+              .set({
+            'promoMonthKey': monthKey,
+            'monthlyUsedPromoProductIds': usedPromoIds.toList(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (_) {}
       }
 
       if (!mounted) return;
@@ -2268,8 +2421,13 @@ class _SellerSummaryTab extends StatelessWidget {
 
     final batch = FirebaseFirestore.instance.batch();
     final col = FirebaseFirestore.instance.collection('market_products');
-    for (final s in samples) {
-      batch.set(col.doc(), {
+    String? firstPromoId;
+    for (int i = 0; i < samples.length; i++) {
+      final s = samples[i];
+      final isFirstPromo = i == 0;
+      final docRef = col.doc();
+      if (isFirstPromo) firstPromoId = docRef.id;
+      batch.set(docRef, {
         ...s,
         'marketId': marketId,
         'ownerId': marketId,
@@ -2278,15 +2436,21 @@ class _SellerSummaryTab extends StatelessWidget {
         'imageUrl': '',
         'isAvailable': true,
         'isAlcohol': false,
-        'isFeatured': s['discountPrice'] != null,
-        'isDeal': s['discountPrice'] != null,
-        'dealLabel': s['discountPrice'] != null ? 'Günün Fırsatı' : '',
+        'isFeatured': isFirstPromo,
+        'isDeal': isFirstPromo,
+        'dealLabel': isFirstPromo ? 'Günün Fırsatı' : '',
         'salesCount': 0,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
+    if (firstPromoId != null) {
+      await FirebaseFirestore.instance.collection('markets').doc(marketId).set({
+        'promoMonthKey': MarketStore.currentMonthKey(),
+        'monthlyUsedPromoProductIds': FieldValue.arrayUnion([firstPromoId]),
+      }, SetOptions(merge: true));
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

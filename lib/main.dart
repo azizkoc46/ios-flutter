@@ -61,6 +61,7 @@ import 'package:pazarcik_portal/widgets/security_gate_wrapper.dart';
 import 'package:pazarcik_portal/services/news_slider_service.dart';
 import 'package:pazarcik_portal/grup/grup_ana_ekran.dart';
 import 'package:pazarcik_portal/business/BusinessDirectoryPage.dart';
+import 'package:pazarcik_portal/business/instagram_ad_contract_page.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/customer/customer_bottomNav.dart';
 import 'package:pazarcik_portal/sahibinden/ads_main_page.dart';
 import 'package:pazarcik_portal/isilani/job_listing_page.dart';
@@ -466,6 +467,16 @@ class MyApp extends StatelessWidget {
                 );
               }
 
+              // 📸 Instagram Reklam & İş Birliği Sözleşmesi Doğrudan Linkleri
+              if (path == '/instagram-sozlesme' ||
+                  path == '/instagram-reklam-sozlesmesi' ||
+                  path == '/ig-sozlesme') {
+                return MaterialPageRoute(
+                  builder: (_) => const InstagramAdContractPage(),
+                  settings: settings,
+                );
+              }
+
               return null;
             },
             routes: {
@@ -477,6 +488,8 @@ class MyApp extends StatelessWidget {
               '/esnaf-paketleri': (context) => const MerchantAdPackagesPage(),
               '/firsatlar': (context) => const MerchantAdPackagesPage(),
               '/reklam': (context) => const MerchantAdPackagesPage(),
+              '/instagram-sozlesme': (context) => const InstagramAdContractPage(),
+              '/instagram-reklam-sozlesmesi': (context) => const InstagramAdContractPage(),
               '/kamu': (context) => const PublicDirectoryPage(),
               '/resmi-kurumlar': (context) => const PublicDirectoryPage(),
               '/muhtarliklar': (context) => const MuhtarliklarPage(),

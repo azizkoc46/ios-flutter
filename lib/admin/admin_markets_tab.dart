@@ -140,6 +140,76 @@ class _AdminMarketsTabState extends State<AdminMarketsTab> {
     }
   }
 
+  Future<void> _managePromoQuota(MarketStore store) async {
+    final choice = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('${store.name}\nAylık Fırsat & Öne Çıkan Hakkı',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 0),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.looks_one_rounded, color: Colors.grey),
+              title: Text('Ücretsiz Plan (Aylık 1 Hak)',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text('Standart aylık 1 ürün sınırı'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 3),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.bolt_rounded, color: Color(0xFF5D3EBC)),
+              title: Text('1+3 Paketi — 250 ₺ / Ay',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text('Toplam aylık 4 Fırsat/Öne Çıkan hakkı (30 gün)'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 5),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.star_rounded, color: Color(0xFFD97706)),
+              title: Text('1+5 Paketi — 500 ₺ / Ay',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: Text('Toplam aylık 6 Fırsat/Öne Çıkan hakkı (30 gün)'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+
+    final expiresAt = choice > 0
+        ? Timestamp.fromDate(DateTime.now().add(const Duration(days: 30)))
+        : null;
+    final pkgName = choice == 5
+        ? '1+5 Paketi (Aylık 6 Hak • 500 ₺)'
+        : (choice == 3
+            ? '1+3 Paketi (Aylık 4 Hak • 250 ₺)'
+            : 'Ücretsiz Plan (Aylık 1 Hak)');
+
+    await FirebaseFirestore.instance.collection('markets').doc(store.id).set({
+      'promoExtraQuota': choice,
+      'promoPackageName': pkgName,
+      'promoPackageExpiresAt': expiresAt,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('✅ ${store.name} için "$pkgName" tanımlandı.'),
+          backgroundColor: const Color(0xFF10B981),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -253,6 +323,15 @@ class _AdminMarketsTabState extends State<AdminMarketsTab> {
                                           fontSize: 11.5,
                                           color: Colors.black54),
                                     ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '⚡ ${s.effectivePromoPackageLabel} • Kullanılan: ${s.activeMonthUsedPromoIds.length}/${s.monthlyPromoLimit}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: _brandPurple,
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -292,6 +371,17 @@ class _AdminMarketsTabState extends State<AdminMarketsTab> {
                                     style: TextStyle(
                                         fontWeight: FontWeight.w800,
                                         fontSize: 12)),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => _managePromoQuota(s),
+                                style: OutlinedButton.styleFrom(
+                                    foregroundColor: _brandPurple,
+                                    side: const BorderSide(color: _brandPurple)),
+                                icon: const Icon(Icons.bolt_rounded, size: 15),
+                                label: const Text('Vitrin Hakkı',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800)),
                               ),
                               OutlinedButton.icon(
                                 onPressed: () => _deleteMarket(s),

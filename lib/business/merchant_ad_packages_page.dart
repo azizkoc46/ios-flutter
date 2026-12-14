@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'merchant_ad_service.dart';
+import 'instagram_ad_contract_page.dart';
+import '../market_sistemi/widgets/market_promo_packages_sheet.dart';
 
 /// Pazarcık Portal Esnaf Reklam & Tanıtım Paketleri Sayfası
 class MerchantAdPackagesPage extends StatefulWidget {
@@ -109,6 +111,10 @@ class _MerchantAdPackagesPageState extends State<MerchantAdPackagesPage> {
                   children: [
                     // 1. HERO BAŞLIK & TANITIM KARTI
                     _buildHeroBanner(isDark),
+                    const SizedBox(height: 14),
+
+                    // 1.5. INSTAGRAM REKLAM & İŞ BİRLİĞİ SÖZLEŞMESİ HIZLI KARTI
+                    _buildInstagramContractCard(isDark),
                     const SizedBox(height: 20),
 
                     // 2. ADİL & ŞEFFAF REKLAM POLİTİKASI GÜVENCESİ
@@ -139,6 +145,17 @@ class _MerchantAdPackagesPageState extends State<MerchantAdPackagesPage> {
                     ),
                     const SizedBox(height: 14),
                     _buildRestaurantPackageCard(safeConfig, isDark),
+                    const SizedBox(height: 36),
+
+                    // 4.7. ONLINE MARKET FIRSAT & ÖNE ÇIKAN PAKETLERİ (1 ÜCRETSİZ + 1+3=250₺ / 1+5=500₺)
+                    _buildSectionHeader(
+                      title: 'Online Market Fırsat & Öne Çıkan Paketleri',
+                      subtitle: 'Her markete aylık 1 ürün ücretsizdir. Ek haklar için yalnızca 1+3 (250 ₺/Ay) ve 1+5 (500 ₺/Ay) paketleri sunulur.',
+                      icon: Icons.local_grocery_store_rounded,
+                      isDark: isDark,
+                    ),
+                    const SizedBox(height: 14),
+                    _buildMarketPromoPackagesSection(isDark),
                     const SizedBox(height: 36),
 
                     // 5. TEKİL / MODÜLER REKLAM HİZMETLERİ
@@ -2018,6 +2035,295 @@ Reklam Veren; platform üzerindeki başvuru formunu onayladığında, işbu söz
       context: context,
       whatsappNumber: phone,
       message: 'Merhaba Pazarcık Portal, "${pkg.name}" (Yıllık: ${pkg.yearlyPrice.toInt()} ₺ | +%${vatRate} KDV Dahil: ${totalWithVat.toInt()} ₺) hakkında bilgi almak ve işletmemize entegrasyon talep etmek istiyorum.',
+    );
+  }
+
+  /// Instagram Ücretsiz 30 Günlük & Ücretli Reklam Sözleşmesi Hızlı Erişim Kartı
+  Widget _buildInstagramContractCard(bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF5851DB), Color(0xFFE1306C), Color(0xFFF77737)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFE1306C).withValues(alpha: 0.28),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.gavel_rounded, color: Colors.white, size: 26),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Instagram Reklam & İş Birliği Sözleşmesi',
+                  style: GoogleFonts.inter(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14.5,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  '01.01.2027\'ye kadar Ücretsiz 30 Günlük İş Birliği veya Ücretli Paket sözleşmesini Instagram kullanıcı adınızla hemen dijital imzalayın.',
+                  style: TextStyle(color: Colors.white, fontSize: 11.8, height: 1.35),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          ElevatedButton(
+            onPressed: () => Navigator.push(
+              context,
+              CupertinoPageRoute(
+                builder: (_) => const InstagramAdContractPage(),
+              ),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFFE1306C),
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('Sözleşme →',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Online Market Fırsat & Öne Çıkan Paketleri (1 Ücretsiz + Sadece 1+3=250₺ & 1+5=500₺)
+  Widget _buildMarketPromoPackagesSection(bool isDark) {
+    final cardBg = isDark ? const Color(0xFF131B2E) : Colors.white;
+    final borderCol = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+    const brandPurple = Color(0xFF5D3EBC);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Ücretsiz temel hak bilgilendirmesi
+        Container(
+          padding: const EdgeInsets.all(13),
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF3E8FF),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark ? Colors.white12 : const Color(0xFFDDD6FE),
+            ),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.verified_rounded, color: brandPurple, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Her onaylı Online Market\'e aylık 1 adet Fırsat / Öne Çıkan ürün hakkı ÜCRETSİZ dahildir. Daha fazla ürün öne çıkarmak için yalnızca aşağıdaki 2 ek paket geçerlidir:',
+                  style: GoogleFonts.inter(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white : const Color(0xFF4C1D95),
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // Sadece 2 Ek Paket Kartı: 1+3 (250 TL) ve 1+5 (500 TL)
+        ...kMarketPromoPackages.map((pkg) {
+          final isTop = pkg.extraQuota >= 5;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isTop ? brandPurple : borderCol,
+                width: isTop ? 1.8 : 1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isTop ? const Color(0xFFFFD300) : brandPurple,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        pkg.badge,
+                        style: TextStyle(
+                          color: isTop ? brandPurple : Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${pkg.monthlyPrice.toInt()} ₺',
+                      style: GoogleFonts.inter(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: brandPurple,
+                      ),
+                    ),
+                    Text(
+                      ' / Ay',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white60 : Colors.black54,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  pkg.title,
+                  style: GoogleFonts.inter(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 15,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  pkg.subtitle,
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    color: isDark ? Colors.white70 : Colors.black54,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ...pkg.features.map(
+                  (f) => Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.check_circle_rounded,
+                            size: 16, color: Color(0xFF10B981)),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            f,
+                            style: TextStyle(
+                              fontSize: 12.2,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          final uid =
+                              FirebaseAuth.instance.currentUser?.uid ?? '';
+                          if (uid.isNotEmpty) {
+                            MarketPromoPackagesSheet.show(
+                              context,
+                              marketId: uid,
+                            );
+                          } else {
+                            Navigator.push(
+                              context,
+                              CupertinoPageRoute(
+                                builder: (_) =>
+                                    const InstagramAdContractPage(initialTab: 1),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.bolt_rounded, size: 17),
+                        label: Text(
+                          'Bu Paketi Talep Et (${pkg.monthlyPrice.toInt()} ₺/Ay)',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w900, fontSize: 12.5),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: brandPurple,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () {
+                        final phone =
+                            _currentConfig?.whatsappPhone.isNotEmpty == true
+                                ? _currentConfig!.whatsappPhone
+                                : '0546 466 4646';
+                        _service.openWhatsApp(
+                          context: context,
+                          whatsappNumber: phone,
+                          message:
+                              'Merhaba Pazarcık Portal, marketimiz için "${pkg.title}" (${pkg.monthlyPrice.toInt()} ₺/Ay - Aylık ${pkg.totalMonthlyQuota} Fırsat/Öne Çıkan Hakkı) paketini almak istiyoruz.',
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF16A34A),
+                        side: const BorderSide(color: Color(0xFF16A34A)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 12),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                      ),
+                      child: const Icon(CupertinoIcons.chat_bubble_2_fill,
+                          size: 18),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 }

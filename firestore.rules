@@ -640,5 +640,15 @@ service cloud.firestore {
         !exists(/databases/$(database)/documents/order_contracts/$(orderId));
       allow update, delete: if isAdmin();
     }
+
+    // ── Instagram Reklam & İş Birliği Sözleşmeleri (Değiştirilemez Delil) ────
+    match /instagram_ad_contracts/{contractCode} {
+      allow read: if isAdmin() || (signedIn() &&
+        resource.data.get('userId', '') == request.auth.uid);
+      allow create: if request.resource.data.get('contractAccepted', false) == true &&
+        request.resource.data.get('scrolledToBottom', false) == true &&
+        !exists(/databases/$(database)/documents/instagram_ad_contracts/$(contractCode));
+      allow update, delete: if isAdmin();
+    }
   }
 }

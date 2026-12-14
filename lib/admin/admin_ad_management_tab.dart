@@ -51,6 +51,7 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
   bool _isSavingSettings = false;
   bool _settingsInitialized = false;
   String _selectedStatusFilter = 'all';
+  String _igContractFilter = 'all'; // all | free_30_day | paid_package
 
   @override
   void dispose() {
@@ -332,6 +333,7 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
       {'icon': Icons.smart_display_rounded, 'title': '🎬 4K Açılış Ekranı'},
       {'icon': Icons.settings_phone_rounded, 'title': 'İletişim & İndirim'},
       {'icon': Icons.notifications_active_rounded, 'title': 'Gelen Başvurular'},
+      {'icon': Icons.gavel_rounded, 'title': '📸 Instagram Sözleşmeleri'},
     ];
 
     return Container(
@@ -403,8 +405,10 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
       case 4:
         return _buildGeneralSettingsTab(config);
       case 5:
-      default:
         return _buildApplicationsTab();
+      case 6:
+      default:
+        return _buildInstagramContractsTab();
     }
   }
 
@@ -1382,6 +1386,54 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
               style: GoogleFonts.inter(fontSize: 11, color: Colors.grey.shade500),
             ),
           const Divider(height: 20),
+          if (data['requestType'] == 'market_promo' &&
+              (data['marketId'] ?? '').toString().isNotEmpty &&
+              status != 'approved') ...[
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  final mId = data['marketId'].toString();
+                  final extra = (data['extraQuota'] as num?)?.toInt() ?? 3;
+                  final pkgLabel = extra >= 5
+                      ? '1+5 Paketi (Aylık 6 Hak • 500 ₺)'
+                      : '1+3 Paketi (Aylık 4 Hak • 250 ₺)';
+                  await FirebaseFirestore.instance
+                      .collection('markets')
+                      .doc(mId)
+                      .set({
+                    'promoExtraQuota': extra,
+                    'promoPackageName': pkgLabel,
+                    'promoPackageExpiresAt': Timestamp.fromDate(
+                        DateTime.now().add(const Duration(days: 30))),
+                    'updatedAt': FieldValue.serverTimestamp(),
+                  }, SetOptions(merge: true));
+                  await _updateRequestStatus(docId, 'approved');
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('✅ $businessName için $pkgLabel aktif edildi!'),
+                        backgroundColor: const Color(0xFF10B981),
+                      ),
+                    );
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF5D3EBC),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.bolt_rounded, size: 16),
+                label: Text(
+                  'Onayla & Markete Vitrin Hakkını Tanımla (+${data['extraQuota'] ?? 3})',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           Row(
             children: [
               ElevatedButton.icon(
@@ -1432,6 +1484,276 @@ class _AdminAdManagementTabState extends State<AdminAdManagementTab> {
           ),
         ],
       ),
+    );
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // SEKME 6: İMZALANAN INSTAGRAM REKLAM SÖZLEŞMELERİ ARŞİVİ
+  // ─────────────────────────────────────────────────────────
+  Widget _buildInstagramContractsTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'İmzalanan Instagram Sözleşmeleri 📸',
+                    style: GoogleFonts.inter(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: const Color(0xFF0F172A)),
+                  ),
+                  Text(
+                    'Ücretsiz 30 günlük iş birliği ve ücretli paket sözleşmelerinin dijital delil kayıtları.',
+                    style: GoogleFonts.inter(
+                        fontSize: 12, color: const Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            ),
+            DropdownButton<String>(
+              value: _igContractFilter,
+              underline: const SizedBox.shrink(),
+              items: const [
+                DropdownMenuItem(value: 'all', child: Text('Tümü')),
+                DropdownMenuItem(
+                    value: 'free_30_day', child: Text('Ücretsiz 30 Gün')),
+                DropdownMenuItem(
+                    value: 'paid_package', child: Text('Ücretli Paketler')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _igContractFilter = v);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('instagram_ad_contracts')
+              .orderBy('createdAt', descending: true)
+              .limit(150)
+              .snapshots(),
+          builder: (context, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: CupertinoActivityIndicator(),
+                ),
+              );
+            }
+            var docs = snap.data?.docs ?? [];
+            if (_igContractFilter != 'all') {
+              docs = docs.where((d) {
+                final m = d.data() as Map<String, dynamic>;
+                return m['contractType'] == _igContractFilter;
+              }).toList();
+            }
+
+            if (docs.isEmpty) {
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(36),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: const Column(
+                  children: [
+                    Icon(Icons.gavel_rounded, size: 42, color: Colors.grey),
+                    SizedBox(height: 10),
+                    Text('Henüz imzalanmış Instagram sözleşmesi yok.',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              );
+            }
+
+            return ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: docs.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              itemBuilder: (_, i) {
+                final doc = docs[i];
+                final m = doc.data() as Map<String, dynamic>;
+                final isFree = m['contractType'] == 'free_30_day';
+                final ig = (m['instagramUsername'] ?? '').toString();
+                final biz = (m['businessName'] ?? '').toString();
+                final contact = (m['contactName'] ?? '').toString();
+                final phone = (m['phone'] ?? '').toString();
+                final pkg = (m['packageName'] ?? '').toString();
+                final readSec = (m['readDurationSeconds'] as num?)?.toInt() ?? 0;
+                final penalty =
+                    (m['penaltyPerContentTry'] as num?)?.toInt() ?? 400;
+                final total = (m['totalWithVat'] as num?)?.toDouble() ?? 0;
+                final status = (m['status'] ?? 'active').toString();
+                DateTime? created;
+                if (m['createdAt'] is Timestamp) {
+                  created = (m['createdAt'] as Timestamp).toDate();
+                }
+                DateTime? validUntil;
+                if (m['validUntil'] is Timestamp) {
+                  validUntil = (m['validUntil'] as Timestamp).toDate();
+                }
+                final daysLeft = validUntil != null
+                    ? validUntil.difference(DateTime.now()).inDays
+                    : null;
+
+                return Container(
+                  padding: const EdgeInsets.all(15),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: (isFree
+                                      ? const Color(0xFFE1306C)
+                                      : const Color(0xFF4F46E5))
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              isFree
+                                  ? '🎁 ÜCRETSİZ 30 GÜN'
+                                  : '💎 ÜCRETLİ • ₺${total.toStringAsFixed(0)}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: isFree
+                                    ? const Color(0xFFE1306C)
+                                    : const Color(0xFF4F46E5),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '✅ Okundu (${readSec}sn)',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF059669),
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(doc.id,
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.black54)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '$biz ($ig)',
+                        style: GoogleFonts.inter(
+                            fontSize: 15, fontWeight: FontWeight.w900),
+                      ),
+                      Text(
+                        'Yetkili: $contact • $phone',
+                        style: const TextStyle(
+                            fontSize: 12.5, color: Colors.black54),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Paket: $pkg • Cayma Bedeli: $penalty TL/içerik',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF334155)),
+                      ),
+                      if (created != null)
+                        Text(
+                          'Onay Tarihi: ${DateFormat('dd.MM.yyyy HH:mm', 'tr_TR').format(created)}${daysLeft != null ? ' • Kalan: ${daysLeft >= 0 ? '$daysLeft gün' : 'Süre Doldu'}' : ''}',
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Colors.black45),
+                        ),
+                      const Divider(height: 18),
+                      Row(
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: () => _openWhatsApp(phone, biz, pkg),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF25D366),
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(CupertinoIcons.chat_bubble_fill,
+                                size: 14),
+                            label: const Text('WhatsApp',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w800)),
+                          ),
+                          const SizedBox(width: 8),
+                          Chip(
+                            label: Text(
+                              status == 'cancelled_penalty'
+                                  ? '🚨 İhlal / Cayma'
+                                  : (status == 'completed'
+                                      ? 'Tamamlandı'
+                                      : 'Aktif'),
+                              style: const TextStyle(
+                                  fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const Spacer(),
+                          PopupMenuButton<String>(
+                            onSelected: (val) async {
+                              await FirebaseFirestore.instance
+                                  .collection('instagram_ad_contracts')
+                                  .doc(doc.id)
+                                  .update({'status': val});
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                  value: 'active', child: Text('Aktif Yap')),
+                              PopupMenuItem(
+                                  value: 'completed',
+                                  child: Text('Tamamlandı Yap')),
+                              PopupMenuItem(
+                                  value: 'cancelled_penalty',
+                                  child: Text('Cayma İhlali İşaretle',
+                                      style: TextStyle(color: Colors.red))),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ],
     );
   }
 
