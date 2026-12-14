@@ -2,6 +2,7 @@
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pazarcik_portal/widgets/portal_network_image.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -79,10 +80,200 @@ class _AdDetailPageState extends State<AdDetailPage> {
     );
   }
 
+  String _formatFancyPrice(dynamic raw) {
+    if (raw == null) return 'Fiyat İçin İletişime Geçin';
+    final numVal = raw is num
+        ? raw.toDouble()
+        : double.tryParse(raw.toString().replaceAll(RegExp(r'[^0-9.,]'), '').replaceAll(',', '.'));
+    if (numVal == null || numVal <= 0) return 'Fiyat İçin İletişime Geçin';
+    final intPart = numVal.truncate().toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < intPart.length; i++) {
+      final revIdx = intPart.length - i;
+      buf.write(intPart[i]);
+      if (revIdx > 1 && revIdx % 3 == 1) buf.write('.');
+    }
+    return '${buf.toString()} ₺';
+  }
+
+  String _categoryHeadline(String category, String subCategory) {
+    final lower = '$category $subCategory'.toLowerCase();
+    if (lower.contains('emlak') ||
+        lower.contains('daire') ||
+        lower.contains('arsa') ||
+        lower.contains('ev') ||
+        lower.contains('kiralık') ||
+        lower.contains('satılık')) {
+      return '🏡✨ PAZARCIK\'TA KAÇIRILMAYACAK EMLAK FIRSATI! ✨🏡';
+    }
+    if (lower.contains('vasıta') ||
+        lower.contains('araç') ||
+        lower.contains('otomobil') ||
+        lower.contains('motor') ||
+        lower.contains('traktör')) {
+      return '🚘🔥 PAZARCIK PORTAL VİTRİN ARAÇ FIRSATI! 🔥🚘';
+    }
+    if (lower.contains('telefon') ||
+        lower.contains('bilgisayar') ||
+        lower.contains('elektronik')) {
+      return '📱⚡ PAZARCIK PORTAL TEKNOLOJİ FIRSATI! ⚡📱';
+    }
+    if (lower.contains('mobilya') || lower.contains('ev')) {
+      return '🛋️✨ PAZARCIK PORTAL EV & YAŞAM VİTRİNİ! ✨🛋️';
+    }
+    return '✨🔥 PAZARCIK PORTAL ÖNE ÇIKAN VİTRİN İLANI! 🔥✨';
+  }
+
+  String _categoryHashtags(String category, String subCategory, String location) {
+    final tags = <String>{
+      '#Pazarcık',
+      '#PazarcıkPortal',
+      '#Kahramanmaraş',
+      '#Pazarcıkİlan',
+      '#SahibindenPazarcık',
+      '#Fırsat',
+    };
+    final lower = '$category $subCategory'.toLowerCase();
+    if (lower.contains('emlak') || lower.contains('daire') || lower.contains('arsa')) {
+      tags.addAll(['#PazarcıkEmlak', '#Satılık', '#Kiralık', '#Gayrimenkul']);
+    } else if (lower.contains('vasıta') || lower.contains('araç') || lower.contains('otomobil')) {
+      tags.addAll(['#PazarcıkOto', '#SatılıkAraç', '#İkinciElAraç', '#Otomobil']);
+    } else if (lower.contains('telefon') || lower.contains('elektronik')) {
+      tags.addAll(['#Teknoloji', '#İkinciEl', '#Elektronik']);
+    } else {
+      tags.addAll(['#PazarcıkAlışveriş', '#İkinciEl', '#YerelEsnaf']);
+    }
+    if (location.toLowerCase().contains('narlı')) {
+      tags.add('#Narlı');
+    }
+    tags.addAll(['#reklam', '#işbirliği']);
+    return tags.join(' ');
+  }
+
+  String _buildShareTemplate({
+    required int mode, // 0: IG Gönderi/Reels, 1: IG Hikaye, 2: WhatsApp
+    required bool includePhone,
+    required String shareUrl,
+  }) {
+    final title = (widget.ad['title'] ?? 'İlan').toString().trim();
+    final priceText = _formatFancyPrice(widget.ad['price']);
+    final category = (widget.ad['category'] ?? '').toString().trim();
+    final subCategory = (widget.ad['subCategory'] ?? '').toString().trim();
+    final brandModel = (widget.ad['brandModel'] ?? '').toString().trim();
+    final location =
+        (widget.ad['district'] ?? widget.ad['address'] ?? 'Pazarcık / Kahramanmaraş')
+            .toString()
+            .trim();
+    final descRaw = (widget.ad['description'] ?? '').toString().trim();
+    final descShort = descRaw.length > 220
+        ? '${descRaw.substring(0, 217).trim()}...'
+        : descRaw;
+    final phone = (widget.ad['sellerPhone'] ?? '').toString().trim();
+    final adId =
+        (widget.ad['docId'] ?? widget.ad['adId'] ?? widget.ad['id'] ?? '')
+            .toString();
+    final adNo =
+        adId.length > 8 ? adId.substring(0, 8).toUpperCase() : adId.toUpperCase();
+    final badge = _badgeText();
+    final headline = _categoryHeadline(category, subCategory);
+    final hashtags = _categoryHashtags(category, subCategory, location);
+    const playStore =
+        'https://play.google.com/store/apps/details?id=com.pp.pazarckportal.pazarckportal';
+    const appStore = 'https://apps.apple.com/app/id6779951979';
+
+    // 0: INSTAGRAM GÖNDERİ / REELS (ŞATAFATLI VİTRİN ŞABLONU)
+    if (mode == 0) {
+      final buf = StringBuffer()
+        ..writeln(headline)
+        ..writeln('━━━━━━━━━━━━━━━━━━')
+        ..writeln('🏷️ ${title.toUpperCase()}')
+        ..writeln('')
+        ..writeln('💰 FİYAT: $priceText')
+        ..writeln(
+            '📂 Kategori: ${category.isEmpty ? 'İlan' : category}${subCategory.isNotEmpty ? ' • $subCategory' : ''}')
+        ..writeln('✨ Durum: $badge');
+      if (brandModel.isNotEmpty) buf.writeln('🔖 Marka / Model: $brandModel');
+      buf
+        ..writeln('📍 Konum: $location')
+        ..writeln('🆔 İlan No: #$adNo');
+      if (includePhone && phone.isNotEmpty) {
+        buf.writeln('📞 İletişim: $phone');
+      }
+      if (descShort.isNotEmpty) {
+        buf
+          ..writeln('')
+          ..writeln('📝 Öne Çıkan Detaylar:')
+          ..writeln(descShort);
+      }
+      buf
+        ..writeln('')
+        ..writeln('━━━━━━━━━━━━━━━━━━')
+        ..writeln('📲 Tüm fotoğraflar & anında satıcıya ulaşmak için:')
+        ..writeln('👉 $shareUrl')
+        ..writeln('(Doğrudan link Pazarcık Portal uygulamasında ve profil biyografimizde!)')
+        ..writeln('')
+        ..writeln('📱 Pazarcık Portal\'ı Ücretsiz İndir:')
+        ..writeln('🤖 Android: $playStore')
+        ..writeln('🍎 iPhone: $appStore')
+        ..writeln('')
+        ..writeln('🚀 Siz de ilanınızı Pazarcık\'ın en büyük dijital vitrininde ücretsiz paylaşın!')
+        ..writeln('📲 @pazarcikportal')
+        ..writeln('')
+        ..write(hashtags);
+      return buf.toString();
+    }
+
+    // 1: INSTAGRAM HİKAYE (STORY) — KISA, ÇARPICI, LİNK ETİKETİNE HAZIR
+    if (mode == 1) {
+      final buf = StringBuffer()
+        ..writeln('🔥 FIRSAT VİTRİNİ • PAZARCIK PORTAL 🔥')
+        ..writeln('')
+        ..writeln('🏷️ $title')
+        ..writeln('💰 $priceText')
+        ..writeln('📍 $location • ✨ $badge');
+      if (includePhone && phone.isNotEmpty) {
+        buf.writeln('📞 $phone');
+      }
+      buf
+        ..writeln('')
+        ..writeln('👆 İlanı hemen incelemek için bağlantıya tıkla!')
+        ..writeln('🔗 $shareUrl')
+        ..writeln('📲 @pazarcikportal  #Pazarcık #reklam #işbirliği');
+      return buf.toString();
+    }
+
+    // 2: WHATSAPP / DURUM PAYLAŞIMI (KALIN FORMATLI)
+    final buf = StringBuffer()
+      ..writeln('*$headline*')
+      ..writeln('')
+      ..writeln('🏷️ *${title.toUpperCase()}*')
+      ..writeln('💰 *Fiyat:* $priceText')
+      ..writeln('📂 *Kategori:* ${category.isEmpty ? 'İlan' : category}${subCategory.isNotEmpty ? ' / $subCategory' : ''}')
+      ..writeln('📍 *Konum:* $location')
+      ..writeln('🆔 *İlan No:* #$adNo');
+    if (includePhone && phone.isNotEmpty) {
+      buf.writeln('📞 *İletişim:* $phone');
+    }
+    if (descShort.isNotEmpty) {
+      buf
+        ..writeln('')
+        ..writeln('📝 _${descShort}_');
+    }
+    buf
+      ..writeln('')
+      ..writeln('👉 *İlanın Tüm Fotoğrafları & Detayı:*')
+      ..writeln(shareUrl)
+      ..writeln('')
+      ..writeln('📲 *Pazarcık Portal Uygulamasını İndir:*')
+      ..writeln('Android: $playStore')
+      ..writeln('iPhone: $appStore');
+    return buf.toString();
+  }
+
   void _shareAd() {
-    final title = widget.ad['title'] ?? "İlan";
-    final price = widget.ad['price']?.toString() ?? "0";
-    final adId = (widget.ad['docId'] ?? widget.ad['adId'] ?? widget.ad['id'] ?? '').toString();
+    final adId =
+        (widget.ad['docId'] ?? widget.ad['adId'] ?? widget.ad['id'] ?? '')
+            .toString();
 
     if (adId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -92,15 +283,321 @@ class _AdDetailPageState extends State<AdDetailPage> {
     }
 
     final shareUrl = "https://www.pazarcikportal.com/ilan?id=$adId";
-    final playStore =
-        "https://play.google.com/store/apps/details?id=com.pp.pazarckportal.pazarckportal";
+    final hasPhone =
+        (widget.ad['sellerPhone'] ?? '').toString().trim().isNotEmpty;
 
-    Share.share(
-      "Pazarcık Portal'da Yeni İlan!\n\n"
-      "$title\n"
-      "Fiyat: $price TL\n\n"
-      "İlan Detayı:\n$shareUrl\n\n"
-      "Uygulama İndir:\n$playStore",
+    int selectedMode = 0; // 0: IG Gönderi/Reels, 1: IG Hikaye, 2: WhatsApp
+    bool includePhone = hasPhone;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setMState) {
+          final text = _buildShareTemplate(
+            mode: selectedMode,
+            includePhone: includePhone,
+            shareUrl: shareUrl,
+          );
+
+          Widget modePill(int idx, String label) {
+            final active = selectedMode == idx;
+            return Expanded(
+              child: GestureDetector(
+                onTap: () => setMState(() => selectedMode = idx),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    gradient: active
+                        ? const LinearGradient(
+                            colors: [Color(0xFF5851DB), Color(0xFFE1306C)],
+                          )
+                        : null,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Center(
+                    child: Text(
+                      label,
+                      style: GoogleFonts.inter(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: active ? Colors.white : const Color(0xFF6E6E73),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+            ),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF2F2F7),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Üst Başlık
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 12, 14),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFF5851DB),
+                                  Color(0xFFE1306C),
+                                  Color(0xFFF77737),
+                                ],
+                              ),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: const Icon(CupertinoIcons.sparkles,
+                                color: Colors.white, size: 20),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Instagram & Vitrin Paylaşım Şablonu',
+                                  style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 15.5,
+                                    color: const Color(0xFF1C1C1E),
+                                  ),
+                                ),
+                                const Text(
+                                  'Tek dokunuşla kopyala veya doğrudan paylaş',
+                                  style: TextStyle(
+                                      fontSize: 11.5, color: Colors.black54),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: const Icon(CupertinoIcons.xmark_circle_fill,
+                                color: Colors.black26),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF2F2F7),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            modePill(0, '📸 IG Gönderi'),
+                            modePill(1, '⚡ IG Hikaye'),
+                            modePill(2, '💬 WhatsApp'),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Önizleme Metni + Telefon Anahtarı
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      children: [
+                        if (hasPhone)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(CupertinoIcons.phone_fill,
+                                    size: 17, color: Color(0xFF34C759)),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Text(
+                                    'Satıcı telefonunu paylaşım metnine ekle',
+                                    style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                CupertinoSwitch(
+                                  value: includePhone,
+                                  activeTrackColor: const Color(0xFF34C759),
+                                  onChanged: (v) =>
+                                      setMState(() => includePhone = v),
+                                ),
+                              ],
+                            ),
+                          ),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(15),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: SelectableText(
+                            text,
+                            style: GoogleFonts.inter(
+                              fontSize: 12.5,
+                              height: 1.5,
+                              color: const Color(0xFF1C1C1E),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // Alt Aksiyon Butonları
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 3,
+                              child: ElevatedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: text));
+                                  Navigator.pop(ctx);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: const Text(
+                                          '📋 Şatafatlı Instagram metni kopyalandı! Hemen yapıştırıp paylaşabilirsiniz.'),
+                                      backgroundColor: const Color(0xFF34C759),
+                                      behavior: SnackBarBehavior.floating,
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(14)),
+                                    ),
+                                  );
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFE1306C),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 14),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
+                                ),
+                                icon: const Icon(CupertinoIcons.doc_on_doc_fill,
+                                    size: 17),
+                                label: const Text('Metni Kopyala',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 13.5)),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: ElevatedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  Share.share(text);
+                                },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF007AFF),
+                                  foregroundColor: Colors.white,
+                                  elevation: 0,
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 14),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
+                                ),
+                                icon: const Icon(CupertinoIcons.share,
+                                    size: 17),
+                                label: const Text('Paylaş',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 13.5)),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: TextButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: shareUrl));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: const Text(
+                                      '🔗 İlan bağlantısı kopyalandı (Instagram Story Link Etiketi için hazır!)'),
+                                  backgroundColor: const Color(0xFF5851DB),
+                                  behavior: SnackBarBehavior.floating,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
+                                ),
+                              );
+                            },
+                            icon: const Icon(CupertinoIcons.link, size: 15),
+                            label: const Text(
+                              'Sadece İlan Linkini Kopyala (Story Link Etiketi İçin)',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
