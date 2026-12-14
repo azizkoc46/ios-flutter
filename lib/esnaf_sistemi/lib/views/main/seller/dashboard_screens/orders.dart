@@ -148,27 +148,6 @@ class _OrdersScreenState extends State<OrdersScreen>
     if (await canLaunchUrl(uri)) await launchUrl(uri);
   }
 
-  Future<void> _sendCustomerPushNotification(
-      String customerId, String status, {String? orderId}) async {
-    // Bildirim Cloud Function üzerinden gönderilir (güvenli yöntem)
-    try {
-      await FirebaseFirestore.instance
-          .collection('customer_order_push_requests')
-          .add({
-        'customerId': customerId,
-        'status': status,
-        'orderId': orderId ?? '',
-        'targetType': 'order_tracking',
-        'targetId': orderId ?? '',
-        'requestedBy': _userId,
-        'createdAt': FieldValue.serverTimestamp(),
-        'statusText': 'queued',
-      });
-    } catch (e) {
-      debugPrint('Push kuyruğu hatası: $e');
-    }
-  }
-
   Future<void> _updateOrderStatus(
       String orderId, String newStatus, String customerId,
       {int? estimatedMinutes}) async {
@@ -181,19 +160,9 @@ class _OrdersScreenState extends State<OrdersScreen>
       if (estimatedMinutes != null) {
         updateData['estimatedMinutes'] = estimatedMinutes;
       }
+      // NOT: Müşteriye uygulama içi bildirim ve sesli FCM push bildirimi
+      // `onOrderStatusChangedAutoNotifyBuyer` Cloud Function tarafından otomatik gönderilir (çift bildirim önlendi).
       await FirebaseFirestore.instance.collection('orders').doc(orderId).update(updateData);
-      await FirebaseFirestore.instance.collection('notifications').add({
-        'to': customerId,
-        'title': 'Sipariş Durumu: $newStatus',
-        'message': 'Esnaf siparişinizi güncelledi.',
-        'time': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'type': 'order_update',
-        'orderId': orderId,
-        'targetType': 'order_tracking',
-        'targetId': orderId,
-      });
-      await _sendCustomerPushNotification(customerId, newStatus, orderId: orderId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

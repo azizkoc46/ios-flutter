@@ -402,9 +402,56 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         ...acceptance.toOrderFields(),
       };
 
+      // Mağaza anlık açık/kapalı kontrolü (satıcı son anda kapattıysa sipariş alınmasın)
+      try {
+        final liveStoreDoc = await FirebaseFirestore.instance
+            .collection('markets')
+            .doc(store.id)
+            .get();
+        if (liveStoreDoc.exists && liveStoreDoc.data()?['isOpen'] == false) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Market şu anda kapalı görünüyor. Sipariş alınamıyor.'),
+                backgroundColor: Colors.orange,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
+      } catch (_) {}
+
       final docRef = await FirebaseFirestore.instance
           .collection('orders')
           .add(orderData);
+
+      // Sınırlı stoklu ürünlerin stoğunu atomik olarak düş
+      try {
+        final stockBatch = FirebaseFirestore.instance.batch();
+        var hasStockUpdate = false;
+        for (final item in cart.itemList) {
+          if (!item.product.unlimitedStock && item.product.id.isNotEmpty) {
+            final nextStock =
+                (item.product.stockCount - item.quantity).clamp(0, 999999);
+            stockBatch.update(
+              FirebaseFirestore.instance
+                  .collection('market_products')
+                  .doc(item.product.id),
+              {
+                'stockCount': nextStock,
+                'updatedAt': FieldValue.serverTimestamp(),
+              },
+            );
+            hasStockUpdate = true;
+          }
+        }
+        if (hasStockUpdate) {
+          await stockBatch.commit();
+        }
+      } catch (e) {
+        debugPrint('Market stok düşümü uyarısı: $e');
+      }
 
       // Kalıcı yasal sözleşme delil arşivine kaydet
       await OrderLegalService.archiveContract(
@@ -413,31 +460,18 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
         orderNumber: _personalOrderCode,
       );
 
-      // Market esnafına anlık bildirim bırak
+      // Market esnafına anlık uygulama içi bildirim bırak
+      // NOT: Sesli FCM push bildirimi `onOrderCreatedAutoNotifySeller` Cloud Function tarafından otomatik gönderilir (çift bildirim önlendi).
       try {
         await FirebaseFirestore.instance.collection('notifications').add({
           'to': store.ownerId,
           'title': '🛒 Yeni Market Siparişi (#$_personalOrderCode)',
           'message':
-              '${_nameCtrl.text.trim()} • ${cart.total.toStringAsFixed(2)} ₺ • $_paymentMethod • Sıra #$estimatedQueue',
+              '${_nameCtrl.text.trim()} • ${effectiveGrandTotal.toStringAsFixed(2)} ₺ • $_paymentMethod • Sıra #$estimatedQueue',
           'orderId': docRef.id,
           'type': 'market_order',
           'isRead': false,
           'time': FieldValue.serverTimestamp(),
-        });
-      } catch (_) {}
-
-      try {
-        await FirebaseFirestore.instance
-            .collection('seller_order_push_requests')
-            .add({
-          'sellerId': store.ownerId,
-          'orderId': docRef.id,
-          'title': '🛒 Yeni Market Siparişi (#$_personalOrderCode)',
-          'body':
-              '${cart.totalItemCount} ürün • ${cart.total.toStringAsFixed(2)} ₺ ($_paymentMethod)',
-          'status': 'queued',
-          'createdAt': FieldValue.serverTimestamp(),
         });
       } catch (_) {}
 
@@ -537,21 +571,15 @@ class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<QuerySnapshot>(
+      body: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
-            .collection('orders')
-            .where('sellerId', isEqualTo: store.ownerId)
-            .limit(40)
+            .collection('markets')
+            .doc(store.id)
             .snapshots(),
         builder: (context, queueSnap) {
-          final activeAhead = (queueSnap.data?.docs ?? []).where((d) {
-            final m = d.data() as Map<String, dynamic>;
-            if (m['orderType'] != 'market') return false;
-            final st = (m['status'] ?? '').toString();
-            return st == 'Onay Bekliyor' ||
-                st == 'Sipariş Onaylandı' ||
-                st == 'Hazırlanıyor';
-          }).length;
+          final mData = queueSnap.data?.data() as Map<String, dynamic>? ?? {};
+          final rawQueue = mData['activeQueueIds'];
+          final activeAhead = rawQueue is List ? rawQueue.length : 0;
           final myEstimatedQueue = activeAhead + 1;
 
           return Column(

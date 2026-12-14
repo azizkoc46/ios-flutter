@@ -97,7 +97,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       }
       final vendorId = widget.cartItems[0].sellerId;
       final storeDoc = await FirebaseFirestore.instance
-          .collection('customers')
+          .collection('sellers')
           .doc(vendorId)
           .get();
       final data = storeDoc.data() ?? const <String, dynamic>{};
@@ -194,23 +194,6 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     });
   }
 
-  Future<void> _sendOrderPushNotification(
-      String sellerId, String customerName, double amount) async {
-    try {
-      await FirebaseFirestore.instance
-          .collection('seller_order_push_requests')
-          .add({
-        'sellerId': sellerId,
-        'customerName': customerName,
-        'amount': amount,
-        'createdAt': FieldValue.serverTimestamp(),
-        'status': 'queued',
-      });
-    } catch (e) {
-      debugPrint('Bildirim kuyruğu hatası: $e');
-    }
-  }
-
   Future<void> _handleOrderConfirmation() async {
     if (_isSubmitting || isLoading) return;
     if (userId.isEmpty) {
@@ -255,10 +238,11 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     try {
       final vendorId = widget.cartItems[0].sellerId;
       final storeDoc = await FirebaseFirestore.instance
-          .collection('customers')
+          .collection('sellers')
           .doc(vendorId)
           .get();
-      if (!StoreAvailability.isOpen(storeDoc.data() ?? const {})) {
+      if (storeDoc.exists &&
+          !StoreAvailability.isOpen(storeDoc.data() ?? const {})) {
         _showErrorSnackBar(
             'Restoran şu anda kapalı veya çalışma saati dışında. Sipariş alınamıyor.');
         return;
@@ -367,22 +351,29 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         }
       }
       if (hasDealCounterUpdate) {
-        await dealBatch.commit();
+        try {
+          await dealBatch.commit();
+        } catch (e) {
+          debugPrint('Fırsat satış sayacı güncelleme uyarısı: $e');
+        }
       }
 
       // 5. ESNAF PANELİNE UYGULAMA İÇİ BİLDİRİM DÜŞÜR
-      await FirebaseFirestore.instance.collection('notifications').add({
-        'to': vendorId,
-        'title': 'Yeni Sipariş! 🛍️',
-        'message':
-            '$customerName ($selectedMahalle) • ₺${grandTotal.toStringAsFixed(2)} • $_selectedPayment',
-        'time': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'type': 'order',
-        'orderId': newOrderRef.id,
-      });
-
-      await _sendOrderPushNotification(vendorId, customerName, grandTotal);
+      // NOT: Sesli FCM push bildirimi `onOrderCreatedAutoNotifySeller` Cloud Function tarafından otomatik gönderilir (çift bildirim önlendi).
+      try {
+        await FirebaseFirestore.instance.collection('notifications').add({
+          'to': vendorId,
+          'title': 'Yeni Sipariş! 🛍️',
+          'message':
+              '$customerName ($selectedMahalle) • ₺${grandTotal.toStringAsFixed(2)} • $_selectedPayment',
+          'time': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'type': 'order',
+          'orderId': newOrderRef.id,
+        });
+      } catch (e) {
+        debugPrint('Esnaf in-app bildirim uyarısı: $e');
+      }
 
       await AdminNotificationService.instance.notifyAdmin(
         title: 'Yeni yemek siparişi',

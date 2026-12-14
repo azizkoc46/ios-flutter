@@ -168,7 +168,7 @@ class _StoreSetupScreenState extends State<StoreSetupScreen> {
       final sortedZones = List<DeliveryZoneRule>.from(_deliveryZones)
         ..sort((a, b) => a.neighborhood.compareTo(b.neighborhood));
 
-      await FirebaseFirestore.instance.collection('customers').doc(userId).set({
+      final publicStorePayload = <String, dynamic>{
         if (sName.isNotEmpty) 'restaurantName': sName,
         if (sName.isNotEmpty) 'storeName': sName,
         'storePhone': _storePhoneController.text.trim(),
@@ -185,7 +185,20 @@ class _StoreSetupScreenState extends State<StoreSetupScreen> {
         'closeTime': closeStr,
         'deliveryZones': sortedZones.map((z) => z.toMap()).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      };
+
+      await FirebaseFirestore.instance
+          .collection('customers')
+          .doc(userId)
+          .set(publicStorePayload, SetOptions(merge: true));
+
+      // Kamuya açık vitrin koleksiyonunu (sellers) anında eşitle
+      try {
+        await FirebaseFirestore.instance
+            .collection('sellers')
+            .doc(userId)
+            .set(publicStorePayload, SetOptions(merge: true));
+      } catch (_) {}
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

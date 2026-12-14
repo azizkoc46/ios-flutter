@@ -8,7 +8,7 @@
  */
 
 const {setGlobalOptions} = require("firebase-functions");
-const {onDocumentCreated, onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} = require("firebase-functions/v2/firestore");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const logger = require("firebase-functions/logger");
@@ -196,15 +196,26 @@ exports.adminListUsers = onCall({timeoutSeconds: 120, memory: "512MiB"}, async (
   return {users};
 });
 
-// Kullanıcı telefon ve profil (isim/soyisim) bilgilerini güvenle kaydeder
+// Kullanıcı telefon ve profil (isim/soyisim) bilgilerini güvenle kaydeder.
+// GÜVENLİK: `phoneVerified: true` bayrağı YALNIZCA Firebase Auth üzerinde gerçek SMS
+// doğrulaması tamamlanmış (authUser.phoneNumber dolu) hesaplara verilir.
 exports.savePhoneAndProfile = onCall(async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError("unauthenticated", "Oturum açmanız gerekiyor.");
   }
   const uid = request.auth.uid;
   const data = request.data || {};
-  const phone = String(data.phone || "").trim();
   const fullname = String(data.fullname || data.fullName || data.name || "").trim();
+
+  let authUser;
+  try {
+    authUser = await admin.auth().getUser(uid);
+  } catch (e) {
+    throw new HttpsError("not-found", "Kullanıcı hesabı bulunamadı.");
+  }
+
+  const verifiedAuthPhone = String(authUser.phoneNumber || "").trim();
+  const isActuallyPhoneVerified = verifiedAuthPhone.length >= 10;
 
   // 1) Firebase Auth displayName güncelle
   if (fullname) {
@@ -220,15 +231,17 @@ exports.savePhoneAndProfile = onCall(async (request) => {
   const snap = await docRef.get();
 
   const updateData = {
-    phoneVerified: true,
-    isPhoneVerified: true,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
 
-  if (phone) {
-    updateData.phone = phone;
-    updateData.phoneNumber = phone;
+  if (isActuallyPhoneVerified) {
+    updateData.phoneVerified = true;
+    updateData.isPhoneVerified = true;
+    updateData.phoneVerifiedAt = admin.firestore.FieldValue.serverTimestamp();
+    updateData.phone = verifiedAuthPhone;
+    updateData.phoneNumber = verifiedAuthPhone;
   }
+
   if (fullname) {
     updateData.fullname = fullname;
     updateData.fullName = fullname;
@@ -236,16 +249,7 @@ exports.savePhoneAndProfile = onCall(async (request) => {
   }
 
   if (!snap.exists) {
-    let authEmail = "";
-    try {
-      const authUser = await admin.auth().getUser(uid);
-      authEmail = authUser.email || "";
-      if (!phone && authUser.phoneNumber) {
-        updateData.phone = authUser.phoneNumber;
-        updateData.phoneNumber = authUser.phoneNumber;
-      }
-    } catch (_) {}
-    updateData.email = authEmail;
+    updateData.email = authUser.email || "";
     updateData.role = "customer";
     updateData.isApproved = false;
     updateData.createdAt = admin.firestore.FieldValue.serverTimestamp();
@@ -254,7 +258,15 @@ exports.savePhoneAndProfile = onCall(async (request) => {
     await docRef.set(updateData, { merge: true });
   }
 
-  return { success: true };
+  if (!isActuallyPhoneVerified) {
+    return {
+      success: false,
+      phoneVerified: false,
+      reason: "phone_not_verified_in_auth",
+    };
+  }
+
+  return { success: true, phoneVerified: true, phone: verifiedAuthPhone };
 });
 
 
@@ -320,6 +332,13 @@ async function purgeUserAccount(uid) {
     ["customer_order_push_requests", "customerId"],
     ["user_notification_requests", "targetUid"],
     ["cek_gonder_reports", "uid"],
+    ["market_products", "ownerId"], ["market_products", "sellerId"], ["market_products", "marketId"],
+    ["market_reviews", "reviewerId"], ["market_reviews", "marketId"],
+    ["ad_package_requests", "userId"],
+    ["couriers", "sellerId"],
+    ["votes", "userId"],
+    ["posts", "authorId"], ["posts", "userId"],
+    ["campaigns", "sellerId"], ["campaigns", "vendorId"],
   ];
 
   for (const [collection, field] of ownershipQueries) {
@@ -337,7 +356,7 @@ async function purgeUserAccount(uid) {
   await deleteWhere("dernekler", "applicantId", uid);
   if (userEmail) await deleteWhere("dernekler", "adminEmail", userEmail);
 
-  for (const rootCollection of ["customers", "sellers", "admin_tokens"]) {
+  for (const rootCollection of ["customers", "sellers", "markets", "admin_tokens"]) {
     const ref = db.collection(rootCollection).doc(uid);
     const snap = await ref.get();
     if (!snap.exists) continue;
@@ -881,6 +900,7 @@ exports.pollEarthquakes = onSchedule(
 
       const response = await fetch(
           "https://api.orhanaydogdu.com.tr/deprem/kandilli/live",
+          {signal: AbortSignal.timeout(15000)},
       );
       if (!response.ok) {
         throw new Error(`Kandilli API hata: ${response.status}`);
@@ -971,7 +991,8 @@ const ISKUR_LOGO_URL = "https://esube.iskur.gov.tr/Assets/img/iskur-kurumsal-log
 
 function fetchIskurInitialPage() {
   return new Promise((resolve, reject) => {
-    https.get("https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx", {
+    const req = https.get("https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx", {
+      timeout: 15000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
         "Accept-Language": "tr-TR,tr;q=0.9",
@@ -994,7 +1015,11 @@ function fetchIskurInitialPage() {
           viewStateGenerator: viewStateGeneratorMatch ? viewStateGeneratorMatch[1] : "",
         });
       });
-    }).on("error", reject);
+    });
+    req.setTimeout(15000, () => {
+      req.destroy(new Error("ISKUR initial page timeout"));
+    });
+    req.on("error", reject);
   });
 }
 
@@ -1022,6 +1047,7 @@ function fetchPazarcikJobsFromIskur(init) {
       hostname: "esube.iskur.gov.tr",
       path: "/Istihdam/AcikIsIlanAra.aspx",
       method: "POST",
+      timeout: 15000,
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -1098,6 +1124,9 @@ function fetchPazarcikJobsFromIskur(init) {
       });
     }).on("error", reject);
 
+    req.setTimeout(15000, () => {
+      req.destroy(new Error("ISKUR POST timeout"));
+    });
     req.write(postBody);
     req.end();
   });
@@ -1186,10 +1215,10 @@ exports.sendMarketReviewReminders = onSchedule(
       const now = Date.now();
       const oneHourAgo = new Date(now - 60 * 60 * 1000);
 
+      // Yalnızca henüz hatırlatma gönderilmemiş teslim edilmiş market siparişlerini çeker (100 limit darboğazı çözüldü)
       const snap = await db
           .collection("orders")
-          .where("orderType", "==", "market")
-          .where("status", "==", "Teslim Edildi")
+          .where("reviewReminderPending", "==", true)
           .limit(100)
           .get();
 
@@ -1197,7 +1226,12 @@ exports.sendMarketReviewReminders = onSchedule(
 
       for (const doc of snap.docs) {
         const d = doc.data() || {};
+        if (d.orderType !== "market" || d.status !== "Teslim Edildi") {
+          await doc.ref.update({reviewReminderPending: false}).catch(() => {});
+          continue;
+        }
         if (d.reviewNotificationSent === true || d.isReviewed === true) {
+          await doc.ref.update({reviewReminderPending: false}).catch(() => {});
           continue;
         }
 
@@ -1211,7 +1245,10 @@ exports.sendMarketReviewReminders = onSchedule(
         }
 
         const customerId = String(d.customerId || d.userId || "").trim();
-        if (!customerId) continue;
+        if (!customerId) {
+          await doc.ref.update({reviewReminderPending: false}).catch(() => {});
+          continue;
+        }
 
         const storeName = String(d.storeName || "Market").trim();
         const orderNumber = String(d.orderNumber || doc.id.slice(0, 6)).trim();
@@ -1242,6 +1279,7 @@ exports.sendMarketReviewReminders = onSchedule(
           });
 
           await doc.ref.update({
+            reviewReminderPending: false,
             reviewNotificationSent: true,
             reviewNotificationSentAt:
               admin.firestore.FieldValue.serverTimestamp(),
@@ -1276,6 +1314,20 @@ exports.onOrderCreatedAutoNotifySeller = onDocumentCreated(
       const amount = Number(d.totalAmount || d.totalPrice || 0);
       const neighborhood = String(d.neighborhood || "").trim();
       const orderNum = String(d.orderNumber || "").trim();
+
+      // KVKK-uyumlu Market aktif sıra listesini güncelle (müşteriler başka siparişleri okumadan sırasını görür)
+      if (isMarket) {
+        const marketId = String(d.marketId || sellerId).trim();
+        if (marketId) {
+          try {
+            await db.collection("markets").doc(marketId).set({
+              activeQueueIds: admin.firestore.FieldValue.arrayUnion(event.params.orderId),
+            }, {merge: true});
+          } catch (qErr) {
+            logger.warn("Market activeQueueIds add warning", {marketId, qErr});
+          }
+        }
+      }
 
       const title = isMarket
         ? `🛒 Yeni Market Siparişi${orderNum ? ` (#${orderNum})` : ""}!`
@@ -1337,6 +1389,38 @@ exports.onOrderStatusChangedAutoNotifyBuyer = onDocumentUpdated(
       const prevStatus = String(before.status || "").trim();
       const nextStatus = String(after.status || "").trim();
       if (!nextStatus || prevStatus === nextStatus) return;
+
+      // Market aktif sırasını güncelle & teslim edilen market siparişini 1 saatlik yorum kuyruğuna al
+      const isMarket = after.orderType === "market";
+      const isTerminal =
+        nextStatus === "Teslim Edildi" ||
+        nextStatus === "İptal Edildi" ||
+        nextStatus === "Reddedildi";
+      if (isMarket && isTerminal) {
+        const marketId = String(after.marketId || after.sellerId || "").trim();
+        if (marketId) {
+          try {
+            await db.collection("markets").doc(marketId).set({
+              activeQueueIds: admin.firestore.FieldValue.arrayRemove(event.params.orderId),
+            }, {merge: true});
+          } catch (qErr) {
+            logger.warn("Market activeQueueIds remove warning", {marketId, qErr});
+          }
+        }
+      }
+      if (isMarket &&
+          nextStatus === "Teslim Edildi" &&
+          after.reviewNotificationSent !== true &&
+          after.isReviewed !== true) {
+        try {
+          await event.data.after.ref.update({
+            reviewReminderPending: true,
+            ...(after.deliveredAt ? {} : {deliveredAt: admin.firestore.FieldValue.serverTimestamp()}),
+          });
+        } catch (rErr) {
+          logger.warn("reviewReminderPending mark warning", {orderId: event.params.orderId, rErr});
+        }
+      }
 
       const customerId = String(after.customerId || after.userId || "").trim();
       if (!customerId) return;
@@ -1402,3 +1486,180 @@ exports.onOrderStatusChangedAutoNotifyBuyer = onDocumentUpdated(
 );
 
 
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 🏪 KAMUYA AÇIK RESTORAN VİTRİNİ OTOMATİK SENKRONİZASYONU (customers -> sellers)
+// KVKK gereği `customers` özel kalır; müşteri ekranları yalnızca `sellers` okur.
+// ═════════════════════════════════════════════════════════════════════════════
+const PUBLIC_SELLER_FIELDS = [
+  "role", "isApproved", "sellerApproved", "sellerStatus", "restaurantStatus",
+  "isBlocked", "restaurantName", "storeName", "businessName", "companyName",
+  "fullname", "storePhone", "storeAddress", "storeCoverImage", "image",
+  "profileImage", "storeDesc", "avgPrepTime", "isStoreOpen", "acceptCash",
+  "acceptCard", "acceptOnline", "workingDays", "openTime", "closeTime",
+  "deliveryZones", "rating", "reviewCount", "tableServiceEnabled",
+];
+
+exports.syncSellerPublicProfile = onDocumentWritten(
+    "customers/{userId}",
+    async (event) => {
+      const after = event.data && event.data.after && event.data.after.exists
+        ? event.data.after.data()
+        : null;
+      const before = event.data && event.data.before && event.data.before.exists
+        ? event.data.before.data()
+        : null;
+      const uid = event.params.userId;
+
+      const wasSeller = before && (
+        before.role === "satici" ||
+        before.sellerApproved === true ||
+        Boolean(before.restaurantStatus)
+      );
+      const isSeller = after && (
+        after.role === "satici" ||
+        after.sellerApproved === true ||
+        Boolean(after.restaurantStatus)
+      );
+
+      if (!wasSeller && !isSeller) return;
+
+      const sellerRef = db.collection("sellers").doc(uid);
+      if (!after) {
+        await sellerRef.delete().catch(() => {});
+        return;
+      }
+
+      const payload = {};
+      for (const field of PUBLIC_SELLER_FIELDS) {
+        if (after[field] !== undefined) {
+          payload[field] = after[field];
+        }
+      }
+      payload.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+      await sellerRef.set(payload, {merge: true});
+    },
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ⭐ SUNUCU TABANLI OTOMATİK PUAN HESAPLAMA (Yemek & Market Yorumları)
+// ═════════════════════════════════════════════════════════════════════════════
+exports.recomputeStoreRatingOnReview = onDocumentWritten(
+    "reviews/{reviewId}",
+    async (event) => {
+      const after = event.data && event.data.after && event.data.after.exists
+        ? event.data.after.data()
+        : null;
+      const before = event.data && event.data.before && event.data.before.exists
+        ? event.data.before.data()
+        : null;
+      const storeId = String(
+          (after && after.storeId) || (before && before.storeId) || "",
+      ).trim();
+      if (!storeId) return;
+
+      const snap = await db.collection("reviews")
+          .where("storeId", "==", storeId)
+          .get();
+      let sum = 0;
+      let count = 0;
+      for (const doc of snap.docs) {
+        const d = doc.data() || {};
+        if (d.parentId) continue;
+        const r = Number(d.rating);
+        if (Number.isFinite(r) && r >= 1 && r <= 5) {
+          sum += r;
+          count++;
+        }
+      }
+      const avg = count > 0 ? Math.round((sum / count) * 10) / 10 : 0;
+      const ratingUpdate = {rating: avg, reviewCount: count};
+      await Promise.all([
+        db.collection("sellers").doc(storeId).set(ratingUpdate, {merge: true}).catch(() => {}),
+        db.collection("customers").doc(storeId).set(ratingUpdate, {merge: true}).catch(() => {}),
+      ]);
+    },
+);
+
+exports.recomputeMarketRatingOnReview = onDocumentWritten(
+    "market_reviews/{orderId}",
+    async (event) => {
+      const after = event.data && event.data.after && event.data.after.exists
+        ? event.data.after.data()
+        : null;
+      const before = event.data && event.data.before && event.data.before.exists
+        ? event.data.before.data()
+        : null;
+      const marketId = String(
+          (after && after.marketId) || (before && before.marketId) || "",
+      ).trim();
+      if (!marketId) return;
+
+      const snap = await db.collection("market_reviews")
+          .where("marketId", "==", marketId)
+          .get();
+      let sum = 0;
+      let count = 0;
+      for (const doc of snap.docs) {
+        const r = Number((doc.data() || {}).rating);
+        if (Number.isFinite(r) && r >= 1 && r <= 5) {
+          sum += r;
+          count++;
+        }
+      }
+      const avg = count > 0 ? Math.round((sum / count) * 10) / 10 : 0;
+      await db.collection("markets").doc(marketId).set({
+        rating: avg,
+        reviewCount: count,
+      }, {merge: true}).catch(() => {});
+    },
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 🛵 KURYE YETKİ SENKRONİZASYONU (couriers -> sellers & markets courierPhones)
+// ═════════════════════════════════════════════════════════════════════════════
+function phoneVariants(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length < 10) return [];
+  const last10 = digits.slice(-10);
+  return [last10, `0${last10}`, `+90${last10}`, `90${last10}`];
+}
+
+exports.syncCourierAuthorization = onDocumentWritten(
+    "couriers/{courierId}",
+    async (event) => {
+      const after = event.data && event.data.after && event.data.after.exists
+        ? event.data.after.data()
+        : null;
+      const before = event.data && event.data.before && event.data.before.exists
+        ? event.data.before.data()
+        : null;
+      const sellerId = String(
+          (after && after.sellerId) || (before && before.sellerId) || "",
+      ).trim();
+      if (!sellerId) return;
+
+      const snap = await db.collection("couriers")
+          .where("sellerId", "==", sellerId)
+          .where("isActive", "==", true)
+          .get();
+
+      const phones = new Set();
+      const uids = new Set();
+      for (const doc of snap.docs) {
+        const d = doc.data() || {};
+        for (const v of phoneVariants(d.phone)) phones.add(v);
+        if (d.courierUid) uids.add(String(d.courierUid));
+      }
+
+      const payload = {
+        courierPhones: Array.from(phones),
+        courierUids: Array.from(uids),
+      };
+      const sellerRef = db.collection("sellers").doc(sellerId);
+      const marketRef = db.collection("markets").doc(sellerId);
+      const [sSnap, mSnap] = await Promise.all([sellerRef.get(), marketRef.get()]);
+      if (sSnap.exists) await sellerRef.set(payload, {merge: true});
+      if (mSnap.exists) await marketRef.set(payload, {merge: true});
+    },
+);

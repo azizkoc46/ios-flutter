@@ -57,12 +57,14 @@ class UserNotificationService {
 
     try {
       // 2. Cloud Function tetikleme kuyruğu
+      final instId = (extraData?['institutionId'] ?? '').toString().trim();
       await FirebaseFirestore.instance.collection('user_notification_requests').add({
         'targetUid': targetUid,
         'title': title,
         'body': body,
         'type': type,
         'docId': docId ?? '',
+        if (instId.isNotEmpty) 'institutionId': instId,
         'data': mergedData.map((k, v) => MapEntry(k, v.toString())),
         'status': 'queued',
         'requestedBy': FirebaseAuth.instance.currentUser?.uid ?? 'admin',

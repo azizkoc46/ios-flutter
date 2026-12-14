@@ -244,36 +244,9 @@ class CourierService {
     required String message,
     required String type,
   }) async {
-    if (customerId.isEmpty) return;
-
-    try {
-      // 1. In-app Bildirim
-      await _firestore.collection('notifications').add({
-        'to': customerId,
-        'title': title,
-        'message': message,
-        'time': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'type': type,
-        'orderId': orderId,
-        'targetType': 'order_tracking',
-        'targetId': orderId,
-      });
-
-      // 2. Push Kuyruğu (Cloud Function tetikler)
-      await _firestore.collection('customer_order_push_requests').add({
-        'customerId': customerId,
-        'title': title,
-        'body': message,
-        'orderId': orderId,
-        'type': type,
-        'targetType': 'order_tracking',
-        'targetId': orderId,
-        'createdAt': FieldValue.serverTimestamp(),
-        'statusText': 'queued',
-      });
-    } catch (e) {
-      debugPrint('Müşteri bildirim hatası: $e');
-    }
+    // NOT: Kurye durum değişikliklerinde (Yolda / Kapıda / Teslim Edildi)
+    // müşteriye uygulama içi bildirim ve sesli FCM push bildirimi
+    // `onOrderStatusChangedAutoNotifyBuyer` Cloud Function tarafından otomatik gönderilir.
+    debugPrint('[CourierService] Sipariş #$orderId durum bildirimi sunucu tarafından iletiliyor ($type).');
   }
 }

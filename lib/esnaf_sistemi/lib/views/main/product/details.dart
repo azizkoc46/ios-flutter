@@ -144,7 +144,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         data, ['vendorId', 'sellerId', 'seller_id', 'storeId', 'userId']);
     if (vendorId.isNotEmpty) {
       var details = await FirebaseFirestore.instance
-          .collection('customers')
+          .collection('sellers')
           .doc(vendorId)
           .get();
       if (mounted) setState(() => store = details);

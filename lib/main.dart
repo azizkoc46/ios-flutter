@@ -80,6 +80,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 }
 
 Future<void> _checkAndRefreshSellerSubscription() async {
+  if (kIsWeb) return;
   try {
     var user = FirebaseAuth.instance.currentUser;
     if (user != null && !user.isAnonymous) {

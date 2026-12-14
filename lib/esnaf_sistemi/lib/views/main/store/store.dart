@@ -23,10 +23,10 @@ class _StoreScreenState extends State<StoreScreen> {
   String selectedFilter = "Hepsi";
   final List<String> filters = ["Hepsi", "Açık Olanlar", "Popüler", "En Hızlı"];
 
-  // Firebase sorgusunu duruma göre dinamik hale getirdik
+  // Firebase sorgusunu kamuya açık vitrin koleksiyonu (sellers) üzerinden yapıyoruz
   Stream<QuerySnapshot> _getStoreStream() {
     Query query = FirebaseFirestore.instance
-        .collection('customers')
+        .collection('sellers')
         .where('role', isEqualTo: 'satici')
         .where('isApproved', isEqualTo: true);
 

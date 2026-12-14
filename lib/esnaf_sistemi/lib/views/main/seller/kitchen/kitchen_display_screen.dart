@@ -46,24 +46,7 @@ class _KitchenDisplayScreenState extends State<KitchenDisplayScreen> {
         'kitchenUpdatedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
-
-      // Müşteriye bildirim kuyruğu
-      if (customerId.isNotEmpty) {
-        await FirebaseFirestore.instance
-            .collection('customer_order_push_requests')
-            .add({
-          'targetUid': customerId,
-          'orderId': orderId,
-          'status': nextStatus,
-          'title': nextStatus == 'Hazırlanıyor'
-              ? 'Yemeğiniz Hazırlanıyor 🍳'
-              : 'Yemeğiniz Hazır, Yola Çıktı! 🛵',
-          'body': nextStatus == 'Hazırlanıyor'
-              ? 'Şefimiz siparişinizi hazırlamaya başladı.'
-              : 'Siparişiniz kuryeye teslim edildi.',
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      }
+      // NOT: Müşteri durum bildirimi `onOrderStatusChangedAutoNotifyBuyer` Cloud Function ile otomatik gönderilir.
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

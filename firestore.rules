@@ -18,9 +18,24 @@ service cloud.firestore {
          currentUser().data.get('admin', false) == true);
     }
 
+    function hasAuthVerifiedPhone() {
+      return signedIn() &&
+        request.auth.token.phone_number != null &&
+        request.auth.token.phone_number != '';
+    }
+
+    function hasAnyVerifiedPhone() {
+      return hasAuthVerifiedPhone() || (
+        signedIn() &&
+        exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+        (currentUser().data.get('phoneVerified', false) == true ||
+         currentUser().data.get('isPhoneVerified', false) == true)
+      );
+    }
+
     function isViewCountOnlyUpdate() {
       return resource != null &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views', 'lastViewedAt']);
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views', 'viewCount', 'lastViewedAt']);
     }
 
     function ownsRestaurant(restaurantId) {
@@ -30,6 +45,49 @@ service cloud.firestore {
     function tableServiceEnabled(restaurantId) {
       return get(/databases/$(database)/documents/customers/$(restaurantId))
           .data.tableServiceEnabled == true;
+    }
+
+    function isApprovedMarketOwner() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/markets/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/markets/$(request.auth.uid)).data.get('isApproved', false) == true;
+    }
+
+    function isCekGonderOfficer(instId) {
+      return signedIn() &&
+        instId is string && instId != '' &&
+        exists(/databases/$(database)/documents/cek_gonder_institutions/$(instId)) &&
+        (
+          request.auth.uid in get(/databases/$(database)/documents/cek_gonder_institutions/$(instId)).data.get('authorizedUids', []) ||
+          (hasAuthVerifiedPhone() &&
+            request.auth.token.phone_number in get(/databases/$(database)/documents/cek_gonder_institutions/$(instId)).data.get('authorizedPhones', [])) ||
+          (exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+            currentUser().data.get('phone', '') != '' &&
+            currentUser().data.get('phone', '') in get(/databases/$(database)/documents/cek_gonder_institutions/$(instId)).data.get('authorizedPhones', []))
+        );
+    }
+
+    function isCourierForSeller(sellerId) {
+      return signedIn() &&
+        sellerId is string && sellerId != '' &&
+        (
+          (exists(/databases/$(database)/documents/sellers/$(sellerId)) && (
+            request.auth.uid in get(/databases/$(database)/documents/sellers/$(sellerId)).data.get('courierUids', []) ||
+            (hasAuthVerifiedPhone() &&
+              request.auth.token.phone_number in get(/databases/$(database)/documents/sellers/$(sellerId)).data.get('courierPhones', [])) ||
+            (exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+              currentUser().data.get('phone', '') != '' &&
+              currentUser().data.get('phone', '') in get(/databases/$(database)/documents/sellers/$(sellerId)).data.get('courierPhones', []))
+          )) ||
+          (exists(/databases/$(database)/documents/markets/$(sellerId)) && (
+            request.auth.uid in get(/databases/$(database)/documents/markets/$(sellerId)).data.get('courierUids', []) ||
+            (hasAuthVerifiedPhone() &&
+              request.auth.token.phone_number in get(/databases/$(database)/documents/markets/$(sellerId)).data.get('courierPhones', [])) ||
+            (exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+              currentUser().data.get('phone', '') != '' &&
+              currentUser().data.get('phone', '') in get(/databases/$(database)/documents/markets/$(sellerId)).data.get('courierPhones', []))
+          ))
+        );
     }
 
     function safeSelfRole(data) {
@@ -53,7 +111,11 @@ service cloud.firestore {
         request.resource.data.get('isApproved', false) != true &&
         request.resource.data.get('sellerApproved', false) != true &&
         request.resource.data.get('corporateSellerApproved', false) != true &&
-        request.resource.data.get('tableServiceEnabled', false) != true;
+        request.resource.data.get('marketApproved', false) != true &&
+        request.resource.data.get('tableServiceEnabled', false) != true &&
+        ((request.resource.data.get('phoneVerified', false) != true &&
+          request.resource.data.get('isPhoneVerified', false) != true) ||
+         hasAuthVerifiedPhone());
     }
 
     function sensitiveCustomerFieldsUnchanged() {
@@ -64,12 +126,21 @@ service cloud.firestore {
         'isApproved',
         'sellerApproved',
         'corporateSellerApproved',
+        'marketApproved',
+        'marketStatus',
         'sellerStatus',
         'corporateSellerStatus',
+        'restaurantStatus',
+        'isBlocked',
         'allowedCorporateCategories',
         'tableServiceEnabled',
         'tableServiceUpdatedAt'
-      ]);
+      ]) &&
+      (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'phoneVerified',
+        'isPhoneVerified',
+        'phoneVerifiedAt'
+      ]) || hasAuthVerifiedPhone());
     }
 
     function safeSelfCustomerUpdate(userId) {
@@ -93,6 +164,7 @@ service cloud.firestore {
         request.resource.data.get('admin', false) != true &&
         request.resource.data.get('sellerApproved', false) != true &&
         request.resource.data.get('corporateSellerApproved', false) != true &&
+        request.resource.data.get('marketApproved', false) != true &&
         request.resource.data.get('tableServiceEnabled', false) != true;
     }
 
@@ -111,8 +183,7 @@ service cloud.firestore {
         data.grandTotal is number && data.paidTotal is number;
     }
 
-    // ── customers ─────────────────────────────────────────────────────────────
-    // FIX: Kamuya açık okuma kaldırıldı (KVKK). Kendi verisini veya admin okur.
+    // ── customers (KVKK: sadece kendi hesabı veya admin okur) ────────────────
     match /customers/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
       allow create: if isAdmin() || safeSelfCustomerCreate(userId);
@@ -122,9 +193,10 @@ service cloud.firestore {
       allow delete: if isAdmin() ||
                        (signedIn() && request.auth.uid == userId);
 
-      // FIX: extras alt koleksiyonuna sadece kendi kullanıcısı yazabilir
+      // Restoran menü ekstraları (Yanında İyi Gider) herkesçe okunabilir, sadece restoran sahibi yazar
       match /extras/{extraId} {
-        allow read, write: if signedIn() && request.auth.uid == userId;
+        allow read: if true;
+        allow write: if signedIn() && (request.auth.uid == userId || isAdmin());
       }
 
       match /saved_posts/{postId} {
@@ -152,75 +224,73 @@ service cloud.firestore {
       }
     }
 
-    match /orders/{document=**} {
+    // ── orders (TEK ve SIKI KURAL — KVKK & Sipariş Bütünlüğü) ────────────────
+    match /orders/{orderId} {
       allow read: if signedIn() && (
-        resource.data.customerId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        resource.data.sellerId == request.auth.uid ||
-        resource.data.vendorId == request.auth.uid ||
+        resource.data.get('customerId', '') == request.auth.uid ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('sellerId', '') == request.auth.uid ||
+        resource.data.get('vendorId', '') == request.auth.uid ||
+        resource.data.get('marketId', '') == request.auth.uid ||
+        isCourierForSeller(resource.data.get('sellerId', '')) ||
         isAdmin()
       );
       allow create: if signedIn() && (
-        request.resource.data.customerId == request.auth.uid ||
-        request.resource.data.userId == request.auth.uid ||
-        isAdmin()
+        isAdmin() || (
+          (request.resource.data.get('customerId', '') == request.auth.uid ||
+           request.resource.data.get('userId', '') == request.auth.uid) &&
+          request.resource.data.get('status', 'Onay Bekliyor') == 'Onay Bekliyor'
+        )
       );
-      allow update: if signedIn() && (
-        resource.data.sellerId == request.auth.uid ||
-        resource.data.vendorId == request.auth.uid ||
-        resource.data.customerId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
-      );
+      allow update: if isAdmin() || (signedIn() && (
+        // Satıcı veya kurye sipariş durumunu / kurye konumunu güncelleyebilir, fiyat ve sözleşme alanlarını değiştiremez
+        ((resource.data.get('sellerId', '') == request.auth.uid ||
+          resource.data.get('vendorId', '') == request.auth.uid ||
+          resource.data.get('marketId', '') == request.auth.uid ||
+          isCourierForSeller(resource.data.get('sellerId', ''))) &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'customerId', 'userId', 'sellerId', 'vendorId', 'marketId',
+           'totalAmount', 'totalPrice', 'subtotal', 'items',
+           'contractAccepted', 'contractVersion', 'verifiedPhoneNumber'
+         ])) ||
+        // Müşteri yalnızca iptal / yorum işareti bırakabilir
+        ((resource.data.get('customerId', '') == request.auth.uid ||
+          resource.data.get('userId', '') == request.auth.uid) &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'status', 'cancelledBy', 'cancelReason', 'lastUpdate', 'updatedAt',
+           'isReviewed', 'reviewRating', 'reviewedAt'
+         ]))
+      ));
       allow delete: if isAdmin();
     }
 
-    match /businesses/{document=**} {
-      allow read: if true;
-      allow create: if signedIn();
-      allow update, delete: if signedIn() && (
-        resource.data.ownerId == request.auth.uid ||
-        resource.data.editorId == request.auth.uid ||
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
-      );
-    }
-
-    match /admin_activity_log/{document=**} { allow read, write: if isAdmin(); }
-    match /admin_notification_requests/{document=**} {
-      allow read: if isAdmin();
-      allow create: if true;
-      allow update, delete: if isAdmin();
-    }
-    match /admin_notifications_log/{document=**} {
-      allow read: if isAdmin();
-      allow create: if true;
-      allow update, delete: if isAdmin();
-    }
-    match /admin_tokens/{document=**} { allow read, write: if isAdmin(); }
-    match /announcements/{document=**} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-    match /app_notifications/{document=**} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-    match /app_settings/{document=**} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
+    // ── İşletmeler Rehberi (TEK birleştirilmiş kural) ────────────────────────
     match /businesses/{businessId} {
       allow read: if true;
-      allow create: if signedIn();
+      allow create: if signedIn() && (
+        isAdmin() ||
+        request.resource.data.get('ownerId', request.auth.uid) == request.auth.uid ||
+        request.resource.data.get('userId', request.auth.uid) == request.auth.uid
+      );
       allow update: if isViewCountOnlyUpdate() || isAdmin() || (signedIn() && (
         resource.data.get('ownerId', '') == request.auth.uid ||
+        resource.data.get('editorId', '') == request.auth.uid ||
         resource.data.get('claimedBy', '') == request.auth.uid ||
         resource.data.get('userId', '') == request.auth.uid ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount', 'views', 'lastViewedAt'])
+        // Yalnızca giriş yapmış kullanıcı yorum sonrası puan güncellemesi (0-5 arası)
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount', 'views', 'viewCount', 'lastViewedAt']) &&
+         request.resource.data.get('rating', 0) >= 0 &&
+         request.resource.data.get('rating', 0) <= 5) ||
+        // Sahiplenme talebi yalnızca henüz sahiplenilmemiş işletmelerde ve kendi UID'si ile
+        (resource.data.get('ownerId', '') == '' &&
+         resource.data.get('claimedBy', '') == '' &&
+         request.resource.data.get('claimedBy', '') == request.auth.uid &&
+         request.resource.data.get('claimStatus', '') == 'pending' &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimStatus', 'claimedBy', 'claimedAt', 'claimNotes']))
       ));
       allow delete: if isAdmin() || (signedIn() && (
         resource.data.get('ownerId', '') == request.auth.uid ||
+        resource.data.get('editorId', '') == request.auth.uid ||
         resource.data.get('userId', '') == request.auth.uid
       ));
 
@@ -232,6 +302,30 @@ service cloud.firestore {
           isAdmin()
         );
       }
+    }
+
+    // ── Admin & Bildirim Kuyrukları ──────────────────────────────────────────
+    match /admin_activity_log/{document=**} { allow read, write: if isAdmin(); }
+    match /admin_notification_requests/{document=**} {
+      allow read, update, delete: if isAdmin();
+      allow create: if signedIn();
+    }
+    match /admin_notifications_log/{document=**} {
+      allow read, write: if isAdmin();
+    }
+    match /admin_tokens/{document=**} { allow read, write: if isAdmin(); }
+    match /announcements/{docId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isViewCountOnlyUpdate() || isAdmin();
+    }
+    match /app_notifications/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /app_settings/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
     match /business_claims/{document=**} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
@@ -263,19 +357,33 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // ── Çek Gönder: Kurumlar & Raporlar (KVKK + Kurum Yetkilisi Koruması) ────
     match /cek_gonder_institutions/{instId} {
       allow read: if true;
-      allow write: if signedIn();
+      allow write: if isAdmin();
     }
     match /cek_gonder_reports/{docId} {
-      allow read: if signedIn();
-      allow create: if signedIn();
-      allow update: if signedIn();
-      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if signedIn() && (
+        resource.data.get('uid', '') == request.auth.uid ||
+        isAdmin() ||
+        isCekGonderOfficer(resource.data.get('institutionId', ''))
+      );
+      allow create: if signedIn() &&
+        request.resource.data.get('uid', request.auth.uid) == request.auth.uid;
+      allow update: if signedIn() && (
+        isAdmin() ||
+        isCekGonderOfficer(resource.data.get('institutionId', '')) ||
+        (resource.data.get('uid', '') == request.auth.uid &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'status', 'adminReply', 'replyDate', 'repliedBy', 'repliedByName', 'repliedByInstitution'
+         ]))
+      );
+      allow delete: if signedIn() && (resource.data.get('uid', '') == request.auth.uid || isAdmin());
     }
+
     match /classified_ads/{adId} {
       allow read: if true;
-      // FIX: create'de sahiplik ID kontrolü eklendi
       allow create: if signedIn() && (
         request.resource.data.get('userId', request.auth.uid) == request.auth.uid ||
         request.resource.data.get('ownerId', request.auth.uid) == request.auth.uid ||
@@ -295,7 +403,6 @@ service cloud.firestore {
       );
     }
 
-    // FIX: comments — sahiplik kontrolü eklendi, başkasının yorumu silinemez
     match /comments/{commentId} {
       allow read: if true;
       allow create: if signedIn();
@@ -305,7 +412,6 @@ service cloud.firestore {
         isAdmin()
       );
     }
-    // Alt koleksiyon yorumları için de aynı kural
     match /{path=**}/comments/{commentId} {
       allow read: if true;
       allow create: if signedIn();
@@ -330,18 +436,24 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // Sipariş push bildirimleri artık sunucu trigger'ları tarafından gönderilir (spoofing kapatıldı)
     match /customer_order_push_requests/{document=**} {
-      // FIX: Sadece kendi siparişini okuyabilir
       allow read: if signedIn() && (
         resource.data.customerId == request.auth.uid || isAdmin()
       );
-      allow create: if signedIn();
-      allow update, delete: if isAdmin();
+      allow create, update, delete: if isAdmin();
     }
+    match /seller_order_push_requests/{docId} {
+      allow read: if signedIn() && (
+        resource.data.sellerId == request.auth.uid || isAdmin()
+      );
+      allow create, update, delete: if isAdmin();
+    }
+
     match /dernekler/{document=**} {
       allow read: if true;
       allow create: if signedIn();
-      // FIX: e-posta tabanlı yetkide email_verified kontrolü eklendi
       allow update, delete: if isAdmin() || (signedIn() && (
         resource.data.applicantId == request.auth.uid ||
         (resource.data.adminEmail == request.auth.token.email &&
@@ -352,8 +464,6 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
-
-    // FIX: group_posts — sahiplik kontrolü eklendi
     match /group_posts/{postId} {
       allow read: if true;
       allow create: if signedIn();
@@ -363,8 +473,6 @@ service cloud.firestore {
         isAdmin()
       );
     }
-
-    // FIX: group_reports — sadece kendi raporunu okur
     match /group_reports/{reportId} {
       allow read: if signedIn() && (
         resource.data.get('reporterId', '') == request.auth.uid ||
@@ -373,12 +481,6 @@ service cloud.firestore {
       );
       allow create: if signedIn();
       allow update, delete: if isAdmin();
-    }
-
-    match /announcements/{docId} {
-      allow read: if true;
-      allow create, delete: if isAdmin();
-      allow update: if isViewCountOnlyUpdate() || isAdmin();
     }
     match /job_ads/{adId} {
       allow read: if true;
@@ -411,25 +513,29 @@ service cloud.firestore {
     match /notification_send_requests/{document=**} { allow read, write: if isAdmin(); }
     match /notifications/{document=**} {
       allow read: if signedIn() && (resource.data.to == request.auth.uid || isAdmin());
-      allow create: if signedIn();
+      allow create: if signedIn() && (
+        isAdmin() ||
+        request.resource.data.get('type', '') in ['order', 'market_order', 'order_status', 'cek_gonder_reply', 'comment', 'reply'] ||
+        request.resource.data.get('to', '') == request.auth.uid
+      );
       allow update, delete: if signedIn() && (resource.data.to == request.auth.uid || isAdmin());
     }
 
-    // FIX: phone_verification_requests — sadece kendi kaydını okur/yazar
+    // Telefon doğrulama talepleri: kullanıcı kendi talebini 'approved' yapamaz
     match /phone_verification_requests/{docId} {
-      allow read, write: if signedIn() && (
+      allow read: if signedIn() && (
         resource.data.get('uid', '') == request.auth.uid || isAdmin()
       );
       allow create: if signedIn() &&
-        request.resource.data.get('uid', '') == request.auth.uid;
+        request.resource.data.get('uid', '') == request.auth.uid &&
+        request.resource.data.get('status', 'pending') == 'pending';
+      allow update, delete: if isAdmin();
     }
 
     match /polls/{document=**} {
       allow read: if true;
       allow write: if isAdmin();
     }
-
-    // FIX: posts — sahiplik kontrolü eklendi
     match /posts/{postId} {
       allow read: if true;
       allow create: if signedIn();
@@ -440,21 +546,26 @@ service cloud.firestore {
       );
     }
 
-    match /products/{document=**} {
+    match /products/{productId} {
       allow read: if true;
       allow create: if signedIn() && (
         isAdmin() ||
         request.resource.data.vendorId == request.auth.uid ||
         request.resource.data.sellerId == request.auth.uid
       );
-      allow update, delete: if signedIn() && (
+      allow update: if signedIn() && (
+        isAdmin() ||
+        resource.data.vendorId == request.auth.uid ||
+        resource.data.sellerId == request.auth.uid ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dealSoldCount'])
+      );
+      allow delete: if signedIn() && (
         isAdmin() ||
         resource.data.vendorId == request.auth.uid ||
         resource.data.sellerId == request.auth.uid
       );
     }
 
-    // FIX: reads — sadece kendi kayıtlarını yönetir
     match /reads/{docId} {
       allow read, write: if signedIn() && (
         resource.data.get('userId', '') == request.auth.uid ||
@@ -475,39 +586,39 @@ service cloud.firestore {
     }
     match /reviews/{document=**} {
       allow read: if true;
-      allow create: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.get('userId', request.auth.uid) == request.auth.uid;
       allow update, delete: if signedIn() && (
         resource.data.userId == request.auth.uid ||
         isAdmin()
       );
     }
-
-    // FIX: seller_order_push_requests — sadece kendi satıcı ID'si
-    match /seller_order_push_requests/{docId} {
-      allow read: if signedIn() && (
-        resource.data.sellerId == request.auth.uid || isAdmin()
-      );
-      allow create: if signedIn();
-      allow update, delete: if isAdmin();
-    }
-
     match /seller_reviews/{document=**} {
       allow read: if true;
-      allow create: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.get('reviewerId', request.auth.uid) == request.auth.uid;
       allow update, delete: if signedIn() && (
         resource.data.reviewerId == request.auth.uid ||
         isAdmin()
       );
     }
 
-    // FIX: sellers — create sadece kendi sellerId ile
+    // ── sellers (Kamuya açık restoran/esnaf vitrini — onay & puan korumalı) ──
     match /sellers/{sellerId} {
       allow read: if true;
-      allow create: if signedIn() && request.auth.uid == sellerId;
-      allow update, delete: if signedIn() && (
-        request.auth.uid == sellerId ||
-        isAdmin()
-      );
+      allow create: if isAdmin() || (signedIn() &&
+        request.auth.uid == sellerId &&
+        request.resource.data.get('isApproved', false) != true &&
+        request.resource.data.get('sellerApproved', false) != true &&
+        request.resource.data.get('tableServiceEnabled', false) != true);
+      allow update: if isAdmin() || (signedIn() &&
+        request.auth.uid == sellerId &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'isApproved', 'sellerApproved', 'sellerStatus',
+          'restaurantStatus', 'isBlocked', 'rating', 'reviewCount',
+          'tableServiceEnabled'
+        ]));
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == sellerId);
     }
 
     match /sikayetler/{docId} {
@@ -520,16 +631,18 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // FIX: user_notification_requests — sadece hedef uid veya admin okur
+    // Yalnızca admin veya yetkili Çek Gönder kurum görevlisi kullanıcıya push kuyruğu açabilir
     match /user_notification_requests/{docId} {
       allow read: if signedIn() && (
         resource.data.get('targetUid', '') == request.auth.uid || isAdmin()
       );
-      allow create: if signedIn();
+      allow create: if isAdmin() || (
+        signedIn() &&
+        isCekGonderOfficer(request.resource.data.get('institutionId', ''))
+      );
       allow update, delete: if isAdmin();
     }
 
-    // FIX: votes — sahiplik kontrolü, oy manipülasyonu engellendi
     match /votes/{voteId} {
       allow read: if signedIn();
       allow create: if signedIn() &&
@@ -539,61 +652,41 @@ service cloud.firestore {
       );
     }
 
-    // ── Çek Gönder: Kurumlar & Bildirim Raporları ──────────────────────────────
-    match /cek_gonder_institutions/{instId} {
-      allow read: if true;
-      allow write: if signedIn();
-    }
-
-    // ── Kuryeler & Siparişler ────────────────────────────────────────────────
+    // ── Kuryeler (Satıcı kendi kuryesini oluşturur/yönetir) ──────────────────
     match /couriers/{courierId} {
       allow read: if signedIn();
-      allow create: if signedIn();
-      allow update, delete: if signedIn() && (
-        resource.data.sellerId == request.auth.uid || isAdmin()
-      );
-    }
-
-    match /orders/{orderId} {
-      allow read: if signedIn();
-      allow create: if signedIn();
-      allow update: if signedIn();
-      allow delete: if isAdmin();
-    }
-
-    // ── İşletmeler Rehberi & Değerlendirmeler ─────────────────────────────────
-    match /businesses/{businessId} {
-      allow read: if true;
-      allow create: if signedIn();
-      allow delete: if isAdmin() || (signedIn() && resource.data.get('ownerId', '') == request.auth.uid);
-      allow update: if isAdmin() ||
-        (signedIn() && resource.data.get('ownerId', '') == request.auth.uid) ||
-        // Puan, yorum sayısı ve görüntülenme güncellemesi
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount', 'views', 'lastViewedAt', 'viewCount']) ||
-        // İşletme sahiplenme talebi (claim)
-        (signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimStatus', 'claimedBy', 'claimedAt', 'claimNotes']));
-
-      match /comments/{commentId} {
-        allow read: if true;
-        allow create: if signedIn();
-        allow update, delete: if signedIn() && (
-          resource.data.get('userId', '') == request.auth.uid || isAdmin()
-        );
-      }
+      allow create: if isAdmin() || (signedIn() &&
+        request.resource.data.get('sellerId', '') == request.auth.uid);
+      allow update, delete: if isAdmin() || (signedIn() &&
+        resource.data.get('sellerId', '') == request.auth.uid);
     }
 
     // ── Esnaf Reklam & Tanıtım Paket Talepleri ───────────────────────────────
     match /ad_package_requests/{requestId} {
       allow read: if isAdmin() || (signedIn() && resource.data.get('userId', '') == request.auth.uid);
-      allow create: if true;
+      allow create: if signedIn() &&
+        request.resource.data.get('businessName', '').size() <= 160;
       allow update, delete: if isAdmin();
     }
 
-    // ── Online Market Sipariş Sistemi ────────────────────────────────────────
+    // ── Online Market Sipariş Sistemi (Onay & Promosyon Kotası Korumalı) ─────
     match /markets/{marketId} {
       allow read: if true;
-      allow create: if isAdmin() || (signedIn() && request.auth.uid == marketId);
-      allow update, delete: if isAdmin() || (signedIn() && (
+      allow create: if isAdmin() || (signedIn() &&
+        request.auth.uid == marketId &&
+        request.resource.data.get('isApproved', false) != true &&
+        request.resource.data.get('approvalStatus', 'pending') == 'pending' &&
+        request.resource.data.get('isFeatured', false) != true &&
+        request.resource.data.get('promoExtraQuota', 0) == 0);
+      allow update: if isAdmin() || (signedIn() && (
+        request.auth.uid == marketId ||
+        resource.data.get('ownerId', '') == request.auth.uid
+      ) && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'isApproved', 'approvalStatus', 'promoExtraQuota',
+        'promoPackageExpiry', 'promoPackageName', 'isFeatured',
+        'rating', 'reviewCount', 'ownerId', 'activeQueueIds'
+      ]));
+      allow delete: if isAdmin() || (signedIn() && (
         request.auth.uid == marketId ||
         resource.data.get('ownerId', '') == request.auth.uid
       ));
@@ -606,7 +699,17 @@ service cloud.firestore {
         request.resource.data.get('sellerId', '') == request.auth.uid ||
         request.resource.data.get('marketId', '') == request.auth.uid
       ));
-      allow update, delete: if isAdmin() || (signedIn() && (
+      allow update: if isAdmin() || (signedIn() && (
+        resource.data.get('ownerId', '') == request.auth.uid ||
+        resource.data.get('sellerId', '') == request.auth.uid ||
+        resource.data.get('marketId', '') == request.auth.uid ||
+        // Müşteri siparişi anında sınırlı stok atomik düşümü (yalnızca azaltma)
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stockCount', 'updatedAt']) &&
+         request.resource.data.stockCount is int &&
+         request.resource.data.stockCount >= 0 &&
+         request.resource.data.stockCount <= resource.data.get('stockCount', 0))
+      ));
+      allow delete: if isAdmin() || (signedIn() && (
         resource.data.get('ownerId', '') == request.auth.uid ||
         resource.data.get('sellerId', '') == request.auth.uid ||
         resource.data.get('marketId', '') == request.auth.uid
@@ -620,7 +723,8 @@ service cloud.firestore {
         request.resource.data.get('reviewerId', '') == request.auth.uid &&
         !exists(/databases/$(database)/documents/market_reviews/$(orderId));
       allow update: if isAdmin() || (signedIn() && (
-        resource.data.get('marketId', '') == request.auth.uid ||
+        (resource.data.get('marketId', '') == request.auth.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerReply', 'sellerRepliedAt', 'updatedAt'])) ||
         resource.data.get('reviewerId', '') == request.auth.uid
       ));
       allow delete: if isAdmin() || (signedIn() && resource.data.get('reviewerId', '') == request.auth.uid);
@@ -637,6 +741,7 @@ service cloud.firestore {
         request.resource.data.get('contractAccepted', false) == true &&
         request.resource.data.get('scrolledToBottom', false) == true &&
         request.resource.data.get('phoneVerified', false) == true &&
+        hasAnyVerifiedPhone() &&
         !exists(/databases/$(database)/documents/order_contracts/$(orderId));
       allow update, delete: if isAdmin();
     }
@@ -645,16 +750,18 @@ service cloud.firestore {
     match /instagram_ad_contracts/{contractCode} {
       allow read: if isAdmin() || (signedIn() &&
         resource.data.get('userId', '') == request.auth.uid);
-      allow create: if request.resource.data.get('contractAccepted', false) == true &&
+      allow create: if signedIn() &&
+        request.resource.data.get('contractAccepted', false) == true &&
         request.resource.data.get('scrolledToBottom', false) == true &&
+        request.resource.data.get('businessName', '').size() <= 160 &&
         !exists(/databases/$(database)/documents/instagram_ad_contracts/$(contractCode));
       allow update, delete: if isAdmin();
     }
 
-    // ── Ortak Doğrulanmış Market Barkod Kataloğu ────────────────────────────
+    // ── Ortak Doğrulanmış Market Barkod Kataloğu (Yalnızca onaylı market / admin yazar)
     match /barcode_catalog/{barcode} {
       allow read: if true;
-      allow create, update: if signedIn();
+      allow create, update: if isAdmin() || isApprovedMarketOwner();
       allow delete: if isAdmin();
     }
   }

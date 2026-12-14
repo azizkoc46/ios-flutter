@@ -15,9 +15,71 @@ class _AdminRestaurantsTabState extends State<AdminRestaurantsTab> {
   String _search = '';
   String _filter = 'all';
 
+  @override
+  void initState() {
+    super.initState();
+    _syncPublicSellersMirror();
+  }
+
+  /// Mevcut restoranların kamuya açık vitrin alanlarını `sellers` koleksiyonuyla
+  /// sessizce eşitler (KVKK gereği `customers` kapalı kalırken müşteri ekranları sorunsuz çalışır).
+  Future<void> _syncPublicSellersMirror() async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('customers')
+          .where('role', isEqualTo: 'satici')
+          .get();
+      if (snap.docs.isEmpty) return;
+      final batch = FirebaseFirestore.instance.batch();
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        batch.set(
+          FirebaseFirestore.instance.collection('sellers').doc(doc.id),
+          {
+            'role': d['role'] ?? 'satici',
+            'isApproved': d['isApproved'] == true,
+            'sellerApproved': d['sellerApproved'] == true,
+            'sellerStatus': d['sellerStatus'] ?? '',
+            'restaurantStatus': d['restaurantStatus'] ?? 'active',
+            'isBlocked': d['isBlocked'] == true,
+            if (d['restaurantName'] != null)
+              'restaurantName': d['restaurantName'],
+            if (d['storeName'] != null) 'storeName': d['storeName'],
+            if (d['businessName'] != null) 'businessName': d['businessName'],
+            if (d['companyName'] != null) 'companyName': d['companyName'],
+            if (d['fullname'] != null) 'fullname': d['fullname'],
+            if (d['storePhone'] != null) 'storePhone': d['storePhone'],
+            if (d['storeAddress'] != null) 'storeAddress': d['storeAddress'],
+            if (d['storeCoverImage'] != null)
+              'storeCoverImage': d['storeCoverImage'],
+            if (d['image'] != null) 'image': d['image'],
+            if (d['profileImage'] != null) 'profileImage': d['profileImage'],
+            if (d['storeDesc'] != null) 'storeDesc': d['storeDesc'],
+            if (d['avgPrepTime'] != null) 'avgPrepTime': d['avgPrepTime'],
+            'isStoreOpen': d['isStoreOpen'] != false,
+            'acceptCash': d['acceptCash'] != false,
+            'acceptCard': d['acceptCard'] != false,
+            'acceptOnline': d['acceptOnline'] == true,
+            if (d['workingDays'] != null) 'workingDays': d['workingDays'],
+            if (d['openTime'] != null) 'openTime': d['openTime'],
+            if (d['closeTime'] != null) 'closeTime': d['closeTime'],
+            if (d['deliveryZones'] != null) 'deliveryZones': d['deliveryZones'],
+            if (d['rating'] != null) 'rating': d['rating'],
+            if (d['reviewCount'] != null) 'reviewCount': d['reviewCount'],
+            if (d['tableServiceEnabled'] != null)
+              'tableServiceEnabled': d['tableServiceEnabled'],
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+
   Future<void> _setStatus(String uid, String status) async {
     final approved = status != 'pending';
-    await FirebaseFirestore.instance.collection('customers').doc(uid).set({
+    final statusPayload = {
       'role': 'satici',
       'isApproved': approved,
       'sellerApproved': approved,
@@ -26,7 +88,15 @@ class _AdminRestaurantsTabState extends State<AdminRestaurantsTab> {
       'isStoreOpen': status == 'active',
       'updatedAt': FieldValue.serverTimestamp(),
       if (status == 'active') 'approvedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    };
+    await FirebaseFirestore.instance
+        .collection('customers')
+        .doc(uid)
+        .set(statusPayload, SetOptions(merge: true));
+    await FirebaseFirestore.instance
+        .collection('sellers')
+        .doc(uid)
+        .set(statusPayload, SetOptions(merge: true));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Restoran durumu güncellendi.')),
@@ -53,7 +123,7 @@ class _AdminRestaurantsTabState extends State<AdminRestaurantsTab> {
       ),
     );
     if (ok != true) return;
-    await FirebaseFirestore.instance.collection('customers').doc(uid).set({
+    final removePayload = {
       'role': 'customer',
       'isApproved': false,
       'sellerApproved': false,
@@ -62,14 +132,30 @@ class _AdminRestaurantsTabState extends State<AdminRestaurantsTab> {
       'restaurantStatus': 'removed',
       'isStoreOpen': false,
       'removedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    };
+    await FirebaseFirestore.instance
+        .collection('customers')
+        .doc(uid)
+        .set(removePayload, SetOptions(merge: true));
+    await FirebaseFirestore.instance
+        .collection('sellers')
+        .doc(uid)
+        .set(removePayload, SetOptions(merge: true));
   }
 
   Future<void> _setTableService(String uid, bool enabled) async {
-    await FirebaseFirestore.instance.collection('customers').doc(uid).set({
+    final payload = {
       'tableServiceEnabled': enabled,
       'tableServiceUpdatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    };
+    await FirebaseFirestore.instance
+        .collection('customers')
+        .doc(uid)
+        .set(payload, SetOptions(merge: true));
+    await FirebaseFirestore.instance
+        .collection('sellers')
+        .doc(uid)
+        .set(payload, SetOptions(merge: true));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

@@ -694,14 +694,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             }
             return StreamBuilder<DocumentSnapshot>(
               stream: FirebaseFirestore.instance
-                  .collection('customers')
+                  .collection('sellers')
                   .doc(vendorId)
                   .snapshots(),
               builder: (context, storeSnapshot) {
                 final storeData =
                     storeSnapshot.data?.data() as Map<String, dynamic>?;
-                final storeOpen =
-                    storeData != null && StoreAvailability.isOpen(storeData);
+                // Vitrin belgesi henüz yüklenirken ürünü gereksiz kilitleme
+                final storeOpen = storeData == null
+                    ? (storeSnapshot.connectionState == ConnectionState.waiting)
+                    : StoreAvailability.isOpen(storeData);
                 return Opacity(
                   opacity: storeOpen ? 1 : 0.52,
                   child: AbsorbPointer(

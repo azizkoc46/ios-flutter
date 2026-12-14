@@ -37,13 +37,27 @@ android {
         jvmTarget = "17"
     }
 
+    val hasReleaseKeystore =
+        keystorePropertiesFile.exists() ||
+        !System.getenv("ANDROID_KEYSTORE_PASSWORD").isNullOrBlank()
+
     signingConfigs {
-        // Senin özel imza ayarların
-        create("release") {
-            keyAlias = "pazarcık portal"
-            keyPassword = "147369"
-            storeFile = file("pazarcikportal_imza.jks")
-            storePassword = "147369"
+        if (hasReleaseKeystore) {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                    ?: System.getenv("ANDROID_KEY_ALIAS")
+                    ?: ""
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                    ?: System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: ""
+                val storePath = keystoreProperties.getProperty("storeFile")
+                    ?: System.getenv("ANDROID_KEYSTORE_PATH")
+                    ?: "pazarcikportal_imza.jks"
+                storeFile = file(storePath)
+                storePassword = keystoreProperties.getProperty("storePassword")
+                    ?: System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    ?: ""
+            }
         }
     }
 
@@ -61,8 +75,12 @@ android {
 
     buildTypes {
         getByName("release") {
-            // İmza yapılandırması bağlandı
-            signingConfig = signingConfigs.getByName("release")
+            // İmza yapılandırması key.properties / env üzerinden güvenli bağlanır
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -71,7 +89,11 @@ android {
             )
         }
         getByName("debug") {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

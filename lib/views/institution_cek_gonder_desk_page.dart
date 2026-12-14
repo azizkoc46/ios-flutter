@@ -261,6 +261,7 @@ class _InstitutionCekGonderDeskPageState
                                         'docId': doc.id,
                                         'targetId': doc.id,
                                         'targetType': 'cek_gonder',
+                                        'institutionId': widget.institution.id,
                                         'institutionName': widget.institution.name,
                                         'reportTitle': reportTitle,
                                         'adminReply': replyText,

@@ -86,7 +86,6 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
         return {
           '__uid': uid,
           // Auth alanları
-          'email': authUser['email'] ?? fs['email'] ?? '',
           'phoneNumber': authUser['phoneNumber'] ?? fs['phoneNumber'] ?? fs['phone'] ?? '',
           'displayName': authUser['displayName'] ?? '',
           'photoURL': authUser['photoURL'] ?? '',

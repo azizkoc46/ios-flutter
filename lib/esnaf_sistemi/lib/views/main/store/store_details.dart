@@ -91,17 +91,21 @@ class _StoreDetailsState extends State<StoreDetails> {
   }
 
   Future<void> _updateStoreAverageRating() async {
-    var allReviews = await FirebaseFirestore.instance
-        .collection('reviews')
-        .where('storeId', isEqualTo: storeId)
-        .get();
+    // Puan ortalaması sunucu tarafında `recomputeStoreRatingOnReview` Cloud Function ile güvenle hesaplanır.
+    // Eski akışla uyumluluk için istemci denemesi hata verirse sessizce yoksayılır.
+    try {
+      var allReviews = await FirebaseFirestore.instance
+          .collection('reviews')
+          .where('storeId', isEqualTo: storeId)
+          .get();
 
-    double newAverage = _calculateAverageRating(allReviews.docs);
+      double newAverage = _calculateAverageRating(allReviews.docs);
 
-    await FirebaseFirestore.instance
-        .collection('customers')
-        .doc(storeId)
-        .update({'rating': newAverage});
+      await FirebaseFirestore.instance
+          .collection('sellers')
+          .doc(storeId)
+          .update({'rating': newAverage});
+    } catch (_) {}
   }
 
   // YORUM VE YILDIZ GÖNDERME
@@ -269,7 +273,7 @@ class _StoreDetailsState extends State<StoreDetails> {
     if (widget.store is DocumentSnapshot) {
       return StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
-            .collection('customers')
+            .collection('sellers')
             .doc(storeId)
             .snapshots(),
         builder: (context, snapshot) {

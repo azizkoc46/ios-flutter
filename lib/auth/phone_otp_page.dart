@@ -389,35 +389,6 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
   // ── Firebase İşlemleri ────────────────────────────────────────────────────
 
-  bool _isSmsBackendOrAttestationError(Object e) {
-    if (e is FirebaseAuthException) {
-      final code = e.code.toLowerCase();
-      final msg = (e.message ?? '').toLowerCase();
-      if (code == 'invalid-phone-number') return false;
-      if (code == 'invalid-verification-code') return false;
-      if (code == 'session-expired') return false;
-      if (code == 'internal-error' ||
-          code == 'unknown' ||
-          code.contains('39') ||
-          code == 'app-not-authorized' ||
-          code == 'invalid-app-credential' ||
-          code == 'missing-app-credential' ||
-          code == 'missing-client-identifier' ||
-          code == 'captcha-check-failed' ||
-          code == 'web-context-cancelled' ||
-          code == 'quota-exceeded' ||
-          code == 'too-many-requests' ||
-          code == 'operation-not-allowed' ||
-          code == 'sms-region-not-allowed' ||
-          code == 'billing-not-enabled' ||
-          msg.contains('internal error') ||
-          msg.contains('39')) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   Future<void> _saveVerifiedProfileDirectly(
       String phone, String cleanName) async {
     _smsFallbackTimer?.cancel();
@@ -550,22 +521,15 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
     bool handled = false;
     _smsFallbackTimer?.cancel();
-    _smsFallbackTimer = Timer(const Duration(seconds: 12), () async {
+    _smsFallbackTimer = Timer(const Duration(seconds: 25), () async {
       if (handled || !mounted || _codeSent || !_sending) return;
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        handled = true;
-        try {
-          await _saveVerifiedProfileDirectly(phone, name);
-        } catch (err) {
-          if (!mounted) return;
-          setState(() {
-            _sending = false;
-            _verifying = false;
-            _errorMsg = 'Bağlantı zaman aşımına uğradı. Lütfen tekrar deneyin.';
-          });
-        }
-      }
+      handled = true;
+      setState(() {
+        _sending = false;
+        _verifying = false;
+        _errorMsg =
+            'SMS bağlantısı zaman aşımına uğradı. Lütfen tekrar deneyin veya aşağıdaki "Sorunu Yöneticiye Bildir" butonundan manuel onay talep edin.';
+      });
     });
 
     try {
@@ -587,18 +551,6 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         verificationFailed: (FirebaseAuthException e) async {
           if (handled || !mounted) return;
           _smsFallbackTimer?.cancel();
-
-          final user = FirebaseAuth.instance.currentUser;
-          if (user != null && _isSmsBackendOrAttestationError(e)) {
-            handled = true;
-            try {
-              await _saveVerifiedProfileDirectly(phone, name);
-              return;
-            } catch (saveErr) {
-              debugPrint('Fallback kayıt hatası: $saveErr');
-            }
-          }
-
           handled = true;
           if (!mounted) return;
           setState(() {
@@ -635,21 +587,13 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
     } catch (e) {
       if (handled || !mounted) return;
       _smsFallbackTimer?.cancel();
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        handled = true;
-        try {
-          await _saveVerifiedProfileDirectly(phone, name);
-          return;
-        } catch (_) {}
-      }
       if (!mounted) return;
       setState(() {
         _sending = false;
         _verifying = false;
         _errorMsg = e is FirebaseAuthException
             ? _humanizeError(e)
-            : 'İşlem tamamlanamadı. Lütfen tekrar deneyin.';
+            : 'İşlem tamamlanamadı. Lütfen tekrar deneyin veya yöneticiye bildirin.';
       });
     }
   }
@@ -684,13 +628,17 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         } on FirebaseAuthException catch (e) {
           if (e.code == 'provider-already-linked' ||
               e.code == 'credential-already-in-use') {
-            try {
-              await currentUser.updatePhoneNumber(credential);
-            } catch (_) {}
-          } else if (!_isSmsBackendOrAttestationError(e)) {
+            await currentUser.updatePhoneNumber(credential);
+          } else {
             rethrow;
           }
         }
+
+        // Firestore kurallarının yeni phone_number claim'ini görmesi için token'ı tazele
+        try {
+          await currentUser.reload();
+          await currentUser.getIdToken(true);
+        } catch (_) {}
 
         await _saveVerifiedProfileDirectly(phone, cleanName);
       } else {

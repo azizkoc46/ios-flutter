@@ -114,7 +114,6 @@ class MarketOrderTrackingScreen extends StatelessWidget {
           final isReviewed = data['isReviewed'] == true;
           final marketId =
               (data['marketId'] ?? data['sellerId'] ?? '').toString();
-          final myTime = _orderTime(data);
 
           return ListView(
             padding: const EdgeInsets.all(14),
@@ -205,28 +204,27 @@ class MarketOrderTrackingScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
 
-              // ── 🔢 CANLI SİPARİŞ SIRASI KARTI ──
+              // ── 🔢 CANLI SİPARİŞ SIRASI KARTI (KVKK uyumlu: markets.activeQueueIds) ──
               if (!isFinished && sellerId.isNotEmpty)
-                StreamBuilder<QuerySnapshot>(
+                StreamBuilder<DocumentSnapshot>(
                   stream: FirebaseFirestore.instance
-                      .collection('orders')
-                      .where('sellerId', isEqualTo: sellerId)
-                      .limit(60)
+                      .collection('markets')
+                      .doc((data['marketId'] ?? sellerId).toString())
                       .snapshots(),
                   builder: (context, qSnap) {
                     int ahead = 0;
-                    if (qSnap.hasData) {
-                      for (final doc in qSnap.data!.docs) {
-                        if (doc.id == orderId) continue;
-                        final m = doc.data() as Map<String, dynamic>;
-                        if (m['orderType'] != 'market') continue;
-                        final st = (m['status'] ?? '').toString();
-                        final active = st == 'Onay Bekliyor' ||
-                            st == 'Sipariş Onaylandı' ||
-                            st == 'Hazırlanıyor';
-                        if (!active) continue;
-                        final t = _orderTime(m);
-                        if (t.isBefore(myTime)) ahead++;
+                    final mData =
+                        qSnap.data?.data() as Map<String, dynamic>? ?? {};
+                    final rawQueue = mData['activeQueueIds'];
+                    if (rawQueue is List) {
+                      final idx = rawQueue.indexOf(orderId);
+                      if (idx >= 0) {
+                        ahead = idx;
+                      } else {
+                        final initial = (data['initialQueuePosition'] is num)
+                            ? (data['initialQueuePosition'] as num).toInt()
+                            : 1;
+                        ahead = (initial - 1).clamp(0, 99);
                       }
                     }
                     final myPos = stage >= 3 ? 0 : ahead + 1;
