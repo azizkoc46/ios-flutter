@@ -35,6 +35,8 @@ import 'package:pazarcik_portal/widgets/modern_app_splash_screen.dart';
 import 'package:pazarcik_portal/core/home_buttons.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/providers/cart.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/providers/order.dart';
+import 'package:pazarcik_portal/market_sistemi/providers/market_cart_provider.dart';
+import 'package:pazarcik_portal/market_sistemi/views/market_home_screen.dart';
 import 'package:pazarcik_portal/services/kible_pusulasi.dart';
 
 // Ekranlar
@@ -222,6 +224,7 @@ class MyApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => CartData()),
         ChangeNotifierProvider(create: (_) => OrderData()),
+        ChangeNotifierProvider(create: (_) => MarketCartProvider()),
       ],
       child: ValueListenableBuilder<bool>(
         valueListenable: isDarkModeNotifier,
@@ -1869,12 +1872,21 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
         );
         break;
       case 2:
-        body = const GrupAnaEkran();
+        body = MarketHomeScreen(
+          onReturnToPortal: () {
+            setState(() {
+              _seciliIndex = 0;
+            });
+          },
+        );
         break;
       case 3:
-        body = const BusinessDirectoryPage();
+        body = const GrupAnaEkran();
         break;
       case 4:
+        body = const BusinessDirectoryPage();
+        break;
+      case 5:
         body = const ProfileScreen();
         break;
       default:
@@ -1891,7 +1903,7 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
           ),
         ),
       ),
-      bottomNavigationBar: _seciliIndex == 1
+      bottomNavigationBar: (_seciliIndex == 1 || _seciliIndex == 2)
           ? null
           : Center(
               heightFactor: 1,
@@ -2576,6 +2588,13 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
         'onTap': () => setState(() => _seciliIndex = 1),
       },
       {
+        'title': 'Online Market',
+        'subtitle': 'Hızlı & AI Market',
+        'icon': Icons.local_grocery_store_rounded,
+        'color': const Color(0xFF5D3EBC),
+        'onTap': () => setState(() => _seciliIndex = 2),
+      },
+      {
         'title': 'İkinci El',
         'subtitle': 'Alış & Satış',
         'icon': CupertinoIcons.tag_fill,
@@ -2594,7 +2613,7 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
         'subtitle': 'Esnaf Rehberi',
         'icon': CupertinoIcons.building_2_fill,
         'color': const Color(0xFF06B6D4),
-        'onTap': () => setState(() => _seciliIndex = 3),
+        'onTap': () => setState(() => _seciliIndex = 4),
       },
       {
         'title': 'Deprem & Acil',

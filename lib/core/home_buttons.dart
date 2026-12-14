@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 // SAYFA İMPORTLARI
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/customer/customer_bottomNav.dart'; // Yemek sipariş sistemi
+import 'package:pazarcik_portal/market_sistemi/views/market_home_screen.dart'; // Online Market sipariş sistemi
 import 'package:pazarcik_portal/business/BusinessDirectoryPage.dart'; // İşletmeler rehberi
 import 'package:pazarcik_portal/business/merchant_ad_packages_page.dart'; // Reklam ve fırsat paketleri
 import 'package:pazarcik_portal/kamu/public_directory_page.dart';
@@ -106,13 +107,19 @@ final List<HomeButtonModel> bottomNavItems = [
     destination: const CustomerBottomNav(),
   ),
   HomeButtonModel(
+    title: "Market",
+    icon: Icons.local_grocery_store_rounded,
+    color: const Color(0xFF5D3EBC),
+    destination: const MarketHomeScreen(),
+  ),
+  HomeButtonModel(
     title: "Meydan",
     icon: CupertinoIcons.square_stack_3d_up_fill,
     color: const Color(0xFFFF5E62),
     destination: const GrupAnaEkran(),
   ),
   HomeButtonModel(
-    title: "İşletmeler",
+    title: "İşletme",
     icon: CupertinoIcons.building_2_fill,
     color: const Color(0xFF007AFF),
     destination: const BusinessDirectoryPage(),

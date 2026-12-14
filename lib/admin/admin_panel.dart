@@ -13,6 +13,7 @@ import 'admin_cekgonder_tab.dart';
 import 'admin_announcements_tab.dart';
 import 'admin_users_tab.dart';
 import 'admin_restaurants_tab.dart';
+import 'admin_markets_tab.dart';
 import 'admin_store_orders_tab.dart';
 import 'admin_settings_tab.dart';
 import 'admin_classified_ads_tab.dart';
@@ -46,7 +47,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 22, vsync: this);
+    _tabController = TabController(length: 23, vsync: this);
     _checkAdminAccess();
   }
 
@@ -259,6 +260,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                   Tab(text: "Aktivite"),
                   Tab(text: "Kullanıcılar"),
                   Tab(text: "Restoranlar"),
+                  Tab(text: "Marketler"),
                   Tab(text: "Siparişler"),
                   Tab(text: "İlanlar"),
                   Tab(text: "Manuel İlan"),
@@ -289,6 +291,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
             AdminActivityFeedTab(),
             AdminUsersTab(),
             AdminRestaurantsTab(),
+            AdminMarketsTab(),
             AdminStoreOrdersTab(),
             AdminClassifiedAdsTab(),
             AdminManualClassifiedAdTab(),

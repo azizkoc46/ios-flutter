@@ -49,6 +49,10 @@ class AdminPendingCenterTab extends StatelessWidget {
     final uid = (data['uid'] ?? data['userId'] ?? '').toString();
     final categories = data['requestedCategories'] ?? ['Emlak', 'Sıfır Ürün'];
     final isVendor = _isVendorApplication(data);
+    final isMarket =
+        (data['applicationType'] ?? '').toString() == 'market' ||
+            (data['storeType'] ?? '').toString() == 'market' ||
+            (data['role'] ?? '').toString() == 'market_pending';
     final storeName = _pick(data, [
       'storeName',
       'businessName',
@@ -83,44 +87,92 @@ class AdminPendingCenterTab extends StatelessWidget {
     );
 
     if (uid.isNotEmpty) {
-      batch.set(
-        FirebaseFirestore.instance.collection(usersCollection).doc(uid),
-        isVendor
-            ? {
-                'role': 'satici',
-                'isSeller': true,
-                'isApproved': true,
-                'sellerApproved': true,
-                'sellerStatus': 'approved',
-                'applicationStatus': 'approved',
-                if (storeName.isNotEmpty) 'storeName': storeName,
-                if (storeName.isNotEmpty) 'businessName': storeName,
-                if (storePhone.isNotEmpty) 'storePhone': storePhone,
-                if (storePhone.isNotEmpty) 'phone': storePhone,
-                if (storeAddress.isNotEmpty) 'storeAddress': storeAddress,
-                if (storeAddress.isNotEmpty) 'address': storeAddress,
-                if (storeMapLink.isNotEmpty) 'storeMapLink': storeMapLink,
-                if (taxNumber.isNotEmpty) 'taxNumber': taxNumber,
-                'restaurantStatus': data['restaurantStatus'] ?? 'active',
-                'isStoreOpen': data['isStoreOpen'] ?? true,
-                'workingDays': data['workingDays'] ??
-                    ['Pzt', 'Sal', 'Car', 'Per', 'Cum', 'Cmt', 'Paz'],
-                'avgPrepTime': data['avgPrepTime'] ?? 30,
-                'approvedAt': FieldValue.serverTimestamp(),
-                'updatedAt': FieldValue.serverTimestamp(),
-              }
-            : {
-                'role': 'kurumsal_satici',
-                'isSeller': true,
-                'isApproved': true,
-                'sellerApproved': true,
-                'corporateSellerApproved': true,
-                'corporateSellerStatus': 'approved',
-                'allowedCorporateCategories': categories,
-                'updatedAt': FieldValue.serverTimestamp(),
-              },
-        SetOptions(merge: true),
-      );
+      if (isMarket) {
+        final iban = (data['ibanNumber'] ?? '').toString().trim();
+        batch.set(
+          FirebaseFirestore.instance.collection('markets').doc(uid),
+          {
+            'ownerId': uid,
+            'name': storeName.isNotEmpty ? storeName : 'Pazarcık Market',
+            'description': 'Taze market ürünleri dakikalar içinde kapınızda!',
+            'logoUrl': '',
+            'coverUrl': '',
+            'phone': storePhone,
+            'address': storeAddress.isNotEmpty
+                ? storeAddress
+                : 'Pazarcık / Kahramanmaraş',
+            'mapLink': storeMapLink,
+            'taxNumber': taxNumber,
+            'isOpen': true,
+            'deliveryTimeMin': 15,
+            'deliveryTimeMax': 30,
+            'minOrderAmount': 100,
+            'deliveryFee': 15,
+            'freeDeliveryOver': 400,
+            'rating': 5.0,
+            'reviewCount': 0,
+            'acceptCash': true,
+            'acceptCard': true,
+            'acceptIban': iban.replaceAll(' ', '').length >= 16,
+            'ibanNumber': iban,
+            'bankName': (data['bankName'] ?? 'Ziraat Bankası').toString(),
+            'ibanHolderName': (data['ibanHolderName'] ?? '').toString(),
+            'workingHours': '08:00 - 23:30',
+            'status': 'active',
+            'approvedAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
+        batch.set(
+          FirebaseFirestore.instance.collection(usersCollection).doc(uid),
+          {
+            'isMarketOwner': true,
+            'marketApproved': true,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
+      } else {
+        batch.set(
+          FirebaseFirestore.instance.collection(usersCollection).doc(uid),
+          isVendor
+              ? {
+                  'role': 'satici',
+                  'isSeller': true,
+                  'isApproved': true,
+                  'sellerApproved': true,
+                  'sellerStatus': 'approved',
+                  'applicationStatus': 'approved',
+                  if (storeName.isNotEmpty) 'storeName': storeName,
+                  if (storeName.isNotEmpty) 'businessName': storeName,
+                  if (storePhone.isNotEmpty) 'storePhone': storePhone,
+                  if (storePhone.isNotEmpty) 'phone': storePhone,
+                  if (storeAddress.isNotEmpty) 'storeAddress': storeAddress,
+                  if (storeAddress.isNotEmpty) 'address': storeAddress,
+                  if (storeMapLink.isNotEmpty) 'storeMapLink': storeMapLink,
+                  if (taxNumber.isNotEmpty) 'taxNumber': taxNumber,
+                  'restaurantStatus': data['restaurantStatus'] ?? 'active',
+                  'isStoreOpen': data['isStoreOpen'] ?? true,
+                  'workingDays': data['workingDays'] ??
+                      ['Pzt', 'Sal', 'Car', 'Per', 'Cum', 'Cmt', 'Paz'],
+                  'avgPrepTime': data['avgPrepTime'] ?? 30,
+                  'approvedAt': FieldValue.serverTimestamp(),
+                  'updatedAt': FieldValue.serverTimestamp(),
+                }
+              : {
+                  'role': 'kurumsal_satici',
+                  'isSeller': true,
+                  'isApproved': true,
+                  'sellerApproved': true,
+                  'corporateSellerApproved': true,
+                  'corporateSellerStatus': 'approved',
+                  'allowedCorporateCategories': categories,
+                  'updatedAt': FieldValue.serverTimestamp(),
+                },
+          SetOptions(merge: true),
+        );
+      }
     }
 
     await batch.commit();
@@ -156,6 +208,10 @@ class AdminPendingCenterTab extends StatelessWidget {
       String applicationId, Map<String, dynamic> data) async {
     final uid = (data['uid'] ?? data['userId'] ?? '').toString();
     final isVendor = _isVendorApplication(data);
+    final isMarket =
+        (data['applicationType'] ?? '').toString() == 'market' ||
+            (data['storeType'] ?? '').toString() == 'market' ||
+            (data['role'] ?? '').toString() == 'market_pending';
 
     final batch = FirebaseFirestore.instance.batch();
 
@@ -175,16 +231,22 @@ class AdminPendingCenterTab extends StatelessWidget {
     if (uid.isNotEmpty) {
       batch.set(
         FirebaseFirestore.instance.collection(usersCollection).doc(uid),
-        {
-          'role': 'customer',
-          'isApproved': false,
-          'sellerApproved': false,
-          'corporateSellerApproved': false,
-          'sellerStatus': 'rejected',
-          'corporateSellerStatus': 'rejected',
-          'applicationStatus': 'rejected',
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
+        isMarket
+            ? {
+                'isMarketOwner': false,
+                'marketApproved': false,
+                'updatedAt': FieldValue.serverTimestamp(),
+              }
+            : {
+                'role': 'customer',
+                'isApproved': false,
+                'sellerApproved': false,
+                'corporateSellerApproved': false,
+                'sellerStatus': 'rejected',
+                'corporateSellerStatus': 'rejected',
+                'applicationStatus': 'rejected',
+                'updatedAt': FieldValue.serverTimestamp(),
+              },
         SetOptions(merge: true),
       );
     }

@@ -1,0 +1,954 @@
+// ignore_for_file: deprecated_member_use
+
+import 'dart:math';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
+import '../models/market_models.dart';
+import '../providers/market_cart_provider.dart';
+import '../services/barcode_ai_service.dart';
+import 'market_order_tracking_screen.dart';
+
+/// Market Sepeti, AI Önerileri ve Ödeme Ekranı
+///
+/// - Kapıda Nakit, Kapıda Kredi/Banka Kartı ve IBAN/Havale desteği
+/// - IBAN seçildiğinde esnafın Banka, Ad Soyad ve IBAN bilgisi + Kişiye Özel Sipariş Kodu anında gösterilir
+/// - Sipariş öncesi marketin canlı sırası gösterilir ("Tahmini Sıranız: #2")
+class MarketCartCheckoutScreen extends StatefulWidget {
+  const MarketCartCheckoutScreen({super.key});
+
+  @override
+  State<MarketCartCheckoutScreen> createState() =>
+      _MarketCartCheckoutScreenState();
+}
+
+class _MarketCartCheckoutScreenState extends State<MarketCartCheckoutScreen> {
+  static const Color _brandPurple = Color(0xFF5D3EBC);
+  static const Color _accentYellow = Color(0xFFFFD300);
+
+  final _addressCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+
+  String _selectedNeighborhood = 'Ahmet Bozdağ Mahallesi';
+  String _paymentMethod = 'Kapıda Nakit';
+  bool _submitting = false;
+  late final String _personalOrderCode;
+
+  static const _neighborhoods = [
+    'Ahmet Bozdağ Mahallesi',
+    'Atatürk Mahallesi',
+    'Bağlar Mahallesi',
+    'Cengiz Topel Mahallesi',
+    'Çiğdemtepe Mahallesi',
+    'Fatih Mahallesi',
+    'Menderes Mahallesi',
+    'Memiş Özdal Mahallesi',
+    'Narlı Mahallesi',
+    'Yeni Mahalle',
+    'Diğer / Köy',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    final rnd = Random().nextInt(9000) + 1000;
+    _personalOrderCode = 'MKT-$rnd';
+    _prefillCustomer();
+  }
+
+  Future<void> _prefillCustomer() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    _nameCtrl.text = user.displayName ?? '';
+    _phoneCtrl.text = user.phoneNumber ?? '';
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('customers')
+          .doc(user.uid)
+          .get();
+      if (!mounted || !doc.exists) return;
+      final d = doc.data()!;
+      setState(() {
+        if (_nameCtrl.text.trim().isEmpty) {
+          _nameCtrl.text =
+              (d['fullname'] ?? d['fullName'] ?? d['name'] ?? '').toString();
+        }
+        if (_phoneCtrl.text.trim().isEmpty) {
+          _phoneCtrl.text = (d['phone'] ?? d['phoneNumber'] ?? '').toString();
+        }
+        final savedAddr = (d['address'] ?? d['openAddress'] ?? '').toString();
+        if (savedAddr.isNotEmpty) _addressCtrl.text = savedAddr;
+        final savedHood = (d['neighborhood'] ?? '').toString();
+        if (_neighborhoods.contains(savedHood)) {
+          _selectedNeighborhood = savedHood;
+        }
+      });
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _addressCtrl.dispose();
+    _phoneCtrl.dispose();
+    _nameCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  void _copy(String text, String label) {
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label kopyalandı 📋'),
+        backgroundColor: const Color(0xFF10B981),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _placeOrder(MarketCartProvider cart, int estimatedQueue) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.isAnonymous) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sipariş vermek için lütfen giriş yapın.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final store = cart.activeStore;
+    if (store == null || cart.isEmpty) return;
+
+    if (cart.subtotal < store.minOrderAmount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Minimum sepet tutarı ${store.minOrderAmount.toStringAsFixed(0)} ₺\'dir. Lütfen ${(store.minOrderAmount - cart.subtotal).toStringAsFixed(2)} ₺ daha ürün ekleyin.'),
+          backgroundColor: Colors.orange,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (_nameCtrl.text.trim().length < 2 ||
+        _phoneCtrl.text.trim().length < 7 ||
+        _addressCtrl.text.trim().length < 5) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Lütfen ad soyad, telefon ve açık adres bilgilerinizi eksiksiz girin.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+
+    try {
+      final orderItems = cart.itemList
+          .map((item) => {
+                'productId': item.product.id,
+                'name': item.product.name,
+                'brand': item.product.brand,
+                'imageUrl': item.product.imageUrl,
+                'unitLabel': item.product.formattedUnit,
+                'barcode': item.product.barcode,
+                'quantity': item.quantity,
+                'unitPrice': item.product.effectivePrice,
+                'totalPrice': item.lineTotal,
+              })
+          .toList();
+
+      final orderData = <String, dynamic>{
+        'orderType': 'market',
+        'orderNumber': _personalOrderCode,
+        'marketId': store.id,
+        'sellerId': store.ownerId,
+        'vendorId': store.ownerId,
+        'storeName': store.name,
+        'storePhone': store.phone,
+        'customerId': user.uid,
+        'userId': user.uid,
+        'customerName': _nameCtrl.text.trim(),
+        'customerPhone': _phoneCtrl.text.trim(),
+        'neighborhood': _selectedNeighborhood,
+        'deliveryAddress':
+            '$_selectedNeighborhood, ${_addressCtrl.text.trim()}',
+        'orderNote': _noteCtrl.text.trim(),
+        'paymentMethod': _paymentMethod,
+        'ibanInfo': _paymentMethod == 'IBAN / Havale'
+            ? {
+                'iban': store.ibanNumber,
+                'bankName': store.bankName,
+                'accountHolder': store.ibanHolderName,
+                'transferCode': _personalOrderCode,
+              }
+            : null,
+        'items': orderItems,
+        'itemCount': cart.totalItemCount,
+        'subtotal': cart.subtotal,
+        'deliveryFee': cart.deliveryFee,
+        'totalAmount': cart.total,
+        'totalPrice': cart.total,
+        'initialQueuePosition': estimatedQueue,
+        'status': 'Onay Bekliyor',
+        'orderDate': FieldValue.serverTimestamp(),
+        'createdAt': FieldValue.serverTimestamp(),
+        'lastUpdate': FieldValue.serverTimestamp(),
+      };
+
+      final docRef = await FirebaseFirestore.instance
+          .collection('orders')
+          .add(orderData);
+
+      // Market esnafına anlık bildirim bırak
+      try {
+        await FirebaseFirestore.instance.collection('notifications').add({
+          'to': store.ownerId,
+          'title': '🛒 Yeni Market Siparişi (#$_personalOrderCode)',
+          'message':
+              '${_nameCtrl.text.trim()} • ${cart.total.toStringAsFixed(2)} ₺ • $_paymentMethod • Sıra #$estimatedQueue',
+          'orderId': docRef.id,
+          'type': 'market_order',
+          'isRead': false,
+          'time': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+
+      try {
+        await FirebaseFirestore.instance
+            .collection('seller_order_push_requests')
+            .add({
+          'sellerId': store.ownerId,
+          'orderId': docRef.id,
+          'title': '🛒 Yeni Market Siparişi (#$_personalOrderCode)',
+          'body':
+              '${cart.totalItemCount} ürün • ${cart.total.toStringAsFixed(2)} ₺ ($_paymentMethod)',
+          'status': 'queued',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } catch (_) {}
+
+      cart.clear();
+
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => MarketOrderTrackingScreen(orderId: docRef.id),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Sipariş oluşturulamadı: $e'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cart = context.watch<MarketCartProvider>();
+    final store = cart.activeStore;
+
+    if (store == null || cart.isEmpty) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF5F6FA),
+        appBar: AppBar(
+          title: const Text('Market Sepetim',
+              style: TextStyle(fontWeight: FontWeight.w900)),
+          backgroundColor: Colors.white,
+          foregroundColor: Colors.black,
+          elevation: 0,
+        ),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('🛒', style: TextStyle(fontSize: 56)),
+              const SizedBox(height: 12),
+              Text('Sepetiniz şu an boş',
+                  style: GoogleFonts.inter(
+                      fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: _brandPurple,
+                    foregroundColor: Colors.white),
+                child: const Text('Alışverişe Dön'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Seçili ödeme yöntemi market tarafından desteklenmiyorsa ilk aktif olanı seç
+    final availableMethods = <String>[
+      if (store.acceptCash) 'Kapıda Nakit',
+      if (store.acceptCard) 'Kapıda Kredi Kartı',
+      if (store.hasValidIban) 'IBAN / Havale',
+    ];
+    if (availableMethods.isEmpty) availableMethods.add('Kapıda Nakit');
+    if (!availableMethods.contains(_paymentMethod)) {
+      _paymentMethod = availableMethods.first;
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6FA),
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Sepetim & Ödeme',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+            Text(store.name,
+                style: const TextStyle(fontSize: 11.5, color: Colors.black54)),
+          ],
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+        elevation: 0.5,
+        actions: [
+          TextButton(
+            onPressed: () => cart.clear(),
+            child: const Text('Temizle',
+                style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+      body: StreamBuilder<QuerySnapshot>(
+        stream: FirebaseFirestore.instance
+            .collection('orders')
+            .where('sellerId', isEqualTo: store.ownerId)
+            .limit(40)
+            .snapshots(),
+        builder: (context, queueSnap) {
+          final activeAhead = (queueSnap.data?.docs ?? []).where((d) {
+            final m = d.data() as Map<String, dynamic>;
+            if (m['orderType'] != 'market') return false;
+            final st = (m['status'] ?? '').toString();
+            return st == 'Onay Bekliyor' ||
+                st == 'Sipariş Onaylandı' ||
+                st == 'Hazırlanıyor';
+          }).length;
+          final myEstimatedQueue = activeAhead + 1;
+
+          return Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(14),
+                  children: [
+                    // ── Canlı Sipariş Sırası & Özel Sipariş Kodu Banner ──
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF5D3EBC), Color(0xFF7C3AED)],
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: _accentYellow,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Center(
+                              child: Text(
+                                '#$myEstimatedQueue',
+                                style: const TextStyle(
+                                  color: _brandPurple,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 19,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  activeAhead == 0
+                                      ? 'Şu an 1. Sıradasınız! ⚡'
+                                      : 'Tahmini Sipariş Sıranız: $myEstimatedQueue.',
+                                  style: GoogleFonts.inter(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  activeAhead == 0
+                                      ? 'Önünüzde bekleyen sipariş yok • Kodunuz: $_personalOrderCode'
+                                      : 'Önünüzde $activeAhead aktif sipariş var • Kodunuz: $_personalOrderCode',
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // ── Sepetteki Ürünler ──
+                    _sectionCard(
+                      title: 'Sepet Ürünleri (${cart.totalItemCount})',
+                      child: Column(
+                        children: cart.itemList.map((item) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(item.product.name,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 13)),
+                                      Text(
+                                        '${item.product.formattedUnit} • ${item.product.effectivePrice.toStringAsFixed(2)} ₺',
+                                        style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.black54),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        constraints: const BoxConstraints(),
+                                        padding: const EdgeInsets.all(6),
+                                        onPressed: () =>
+                                            cart.decrement(item.product.id),
+                                        icon: const Icon(CupertinoIcons.minus,
+                                            size: 14, color: _brandPurple),
+                                      ),
+                                      Text('${item.quantity}',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w900)),
+                                      IconButton(
+                                        constraints: const BoxConstraints(),
+                                        padding: const EdgeInsets.all(6),
+                                        onPressed: () =>
+                                            cart.increment(item.product.id),
+                                        icon: const Icon(CupertinoIcons.plus,
+                                            size: 14, color: _brandPurple),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                SizedBox(
+                                  width: 68,
+                                  child: Text(
+                                    '${item.lineTotal.toStringAsFixed(2)} ₺',
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        color: _brandPurple,
+                                        fontSize: 13),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ── 🤖 AI "Bunları Unutmuş Olabilirsin" Öneri Şeridi ──
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('market_products')
+                          .where('marketId', isEqualTo: store.id)
+                          .limit(120)
+                          .snapshots(),
+                      builder: (context, prodSnap) {
+                        final inv = (prodSnap.data?.docs ?? [])
+                            .map((d) => MarketProduct.fromDoc(d))
+                            .toList();
+                        final recs = BarcodeAiService.instance
+                            .recommendComplementary(cart.itemList, inv);
+                        if (recs.isEmpty) return const SizedBox.shrink();
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4, bottom: 8),
+                              child: Text(
+                                '🤖 Yapay Zeka Önerileri (Bunları Unutma)',
+                                style: GoogleFonts.inter(
+                                    fontWeight: FontWeight.w900, fontSize: 13),
+                              ),
+                            ),
+                            SizedBox(
+                              height: 112,
+                              child: ListView.builder(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: recs.length,
+                                itemBuilder: (_, i) {
+                                  final r = recs[i];
+                                  return Container(
+                                    width: 148,
+                                    margin: const EdgeInsets.only(right: 8),
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                          color: Colors.grey.shade200),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          r.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800),
+                                        ),
+                                        const Spacer(),
+                                        Row(
+                                          children: [
+                                            Text(
+                                              '${r.effectivePrice.toStringAsFixed(0)} ₺',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w900,
+                                                color: _brandPurple,
+                                                fontSize: 12.5,
+                                              ),
+                                            ),
+                                            const Spacer(),
+                                            GestureDetector(
+                                              onTap: () =>
+                                                  cart.addProduct(store, r),
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.all(5),
+                                                decoration: BoxDecoration(
+                                                  color: _brandPurple,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: const Icon(
+                                                    CupertinoIcons.plus,
+                                                    color: Colors.white,
+                                                    size: 14),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                        );
+                      },
+                    ),
+
+                    // ── Teslimat Bilgileri ──
+                    _sectionCard(
+                      title: 'Teslimat Bilgileri',
+                      child: Column(
+                        children: [
+                          _inputField(_nameCtrl, 'Adınız Soyadınız',
+                              CupertinoIcons.person),
+                          const SizedBox(height: 10),
+                          _inputField(_phoneCtrl, 'Telefon Numaranız',
+                              CupertinoIcons.phone,
+                              keyboardType: TextInputType.phone),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            value: _selectedNeighborhood,
+                            decoration: InputDecoration(
+                              labelText: 'Mahalle',
+                              prefixIcon: const Icon(CupertinoIcons.location,
+                                  size: 18),
+                              filled: true,
+                              fillColor: const Color(0xFFF8FAFC),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide:
+                                    BorderSide(color: Colors.grey.shade300),
+                              ),
+                            ),
+                            items: _neighborhoods
+                                .map((n) =>
+                                    DropdownMenuItem(value: n, child: Text(n)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v != null) {
+                                setState(() => _selectedNeighborhood = v);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 10),
+                          _inputField(_addressCtrl,
+                              'Sokak, Bina, Daire ve Tarif', CupertinoIcons.home,
+                              maxLines: 2),
+                          const SizedBox(height: 10),
+                          _inputField(_noteCtrl,
+                              'Sipariş Notu (Örn: Zile basmayın)', CupertinoIcons.doc_text),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ── Ödeme Yöntemi (Kapıda Nakit / Kart / IBAN) ──
+                    _sectionCard(
+                      title: 'Ödeme Yöntemi',
+                      child: Column(
+                        children: [
+                          ...availableMethods.map((m) {
+                            final selected = _paymentMethod == m;
+                            final icon = m.contains('Nakit')
+                                ? Icons.payments_rounded
+                                : (m.contains('Kart')
+                                    ? Icons.credit_card_rounded
+                                    : Icons.account_balance_rounded);
+                            return GestureDetector(
+                              onTap: () => setState(() => _paymentMethod = m),
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? _brandPurple.withOpacity(0.08)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: selected
+                                        ? _brandPurple
+                                        : Colors.grey.shade200,
+                                    width: selected ? 1.8 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(icon,
+                                        color: selected
+                                            ? _brandPurple
+                                            : Colors.black54),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        m,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: selected
+                                              ? _brandPurple
+                                              : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      selected
+                                          ? CupertinoIcons.checkmark_circle_fill
+                                          : CupertinoIcons.circle,
+                                      color: selected
+                                          ? _brandPurple
+                                          : Colors.black26,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+
+                          // 🏦 IBAN SEÇİLİNCE OTOMATİK AÇILAN ESNAF IBAN & KİŞİYE ÖZEL SİPARİŞ KODU KARTI
+                          if (_paymentMethod == 'IBAN / Havale' &&
+                              store.hasValidIban) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(14),
+                                border:
+                                    Border.all(color: Colors.amber.shade300),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Row(
+                                    children: [
+                                      Icon(Icons.account_balance_rounded,
+                                          color: Color(0xFFB45309), size: 18),
+                                      SizedBox(width: 8),
+                                      Text(
+                                        'Market IBAN / Havale Bilgileri',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 13.5,
+                                          color: Color(0xFF92400E),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  _ibanCopyRow('Banka', store.bankName),
+                                  _ibanCopyRow(
+                                      'Alıcı Ad Soyad', store.ibanHolderName),
+                                  _ibanCopyRow('IBAN', store.ibanNumber,
+                                      copyable: true),
+                                  const Divider(height: 16),
+                                  _ibanCopyRow(
+                                    'Özel Sipariş Kodunuz',
+                                    _personalOrderCode,
+                                    copyable: true,
+                                    highlight: true,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    '⚠️ Lütfen EFT/FAST/Havale açıklama kısmına size özel sipariş kodunuzu yazınız.',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ── Fiyat Özeti ──
+                    _sectionCard(
+                      title: 'Ödeme Özeti',
+                      child: Column(
+                        children: [
+                          _summaryRow('Ürünler Toplamı',
+                              '${cart.subtotal.toStringAsFixed(2)} ₺'),
+                          _summaryRow(
+                            'Teslimat Ücreti',
+                            cart.deliveryFee <= 0
+                                ? 'ÜCRETSİZ 🎉'
+                                : '${cart.deliveryFee.toStringAsFixed(2)} ₺',
+                            valueColor: cart.deliveryFee <= 0
+                                ? const Color(0xFF10B981)
+                                : null,
+                          ),
+                          const Divider(height: 16),
+                          _summaryRow(
+                            'Genel Toplam',
+                            '${cart.total.toStringAsFixed(2)} ₺',
+                            bold: true,
+                            valueColor: _brandPurple,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
+
+              // ── Siparişi Onayla Butonu ──
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 54,
+                    child: ElevatedButton.icon(
+                      onPressed: _submitting
+                          ? null
+                          : () => _placeOrder(cart, myEstimatedQueue),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _brandPurple,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                      ),
+                      icon: _submitting
+                          ? const CupertinoActivityIndicator(
+                              color: Colors.white)
+                          : const Icon(CupertinoIcons.checkmark_shield_fill),
+                      label: Text(
+                        _submitting
+                            ? 'Sipariş Oluşturuluyor...'
+                            : 'Siparişi Onayla (${cart.total.toStringAsFixed(2)} ₺)',
+                        style: GoogleFonts.inter(
+                            fontWeight: FontWeight.w900, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _sectionCard({required String title, required Widget child}) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style: GoogleFonts.inter(
+                  fontWeight: FontWeight.w900, fontSize: 14)),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _inputField(
+    TextEditingController ctrl,
+    String label,
+    IconData icon, {
+    TextInputType? keyboardType,
+    int maxLines = 1,
+  }) {
+    return TextField(
+      controller: ctrl,
+      keyboardType: keyboardType,
+      maxLines: maxLines,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 18),
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: Colors.grey.shade300),
+        ),
+      ),
+    );
+  }
+
+  Widget _ibanCopyRow(
+    String label,
+    String value, {
+    bool copyable = false,
+    bool highlight = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 118,
+            child: Text(
+              label,
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Color(0xFF78350F),
+                  fontWeight: FontWeight.w700),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: TextStyle(
+                fontSize: highlight ? 14 : 12.5,
+                fontWeight: FontWeight.w900,
+                color: highlight ? _brandPurple : Colors.black87,
+              ),
+            ),
+          ),
+          if (copyable)
+            IconButton(
+              constraints: const BoxConstraints(),
+              padding: const EdgeInsets.all(4),
+              onPressed: () => _copy(value, label),
+              icon: const Icon(CupertinoIcons.doc_on_doc_fill,
+                  size: 16, color: _brandPurple),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, String val,
+      {bool bold = false, Color? valueColor}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Text(label,
+              style: TextStyle(
+                  fontSize: bold ? 14.5 : 13,
+                  fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+                  color: bold ? Colors.black87 : Colors.black54)),
+          const Spacer(),
+          Text(val,
+              style: TextStyle(
+                  fontSize: bold ? 16 : 13.5,
+                  fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+                  color: valueColor ?? Colors.black87)),
+        ],
+      ),
+    );
+  }
+}

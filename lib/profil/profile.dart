@@ -31,6 +31,8 @@ import 'package:pazarcik_portal/views/institution_cek_gonder_desk_page.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/courier/courier_orders_screen.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/services/courier_service.dart';
 import 'package:pazarcik_portal/business/merchant_ad_packages_page.dart';
+import 'package:pazarcik_portal/market_sistemi/views/market_application_page.dart';
+import 'package:pazarcik_portal/market_sistemi/views/market_seller_dashboard.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({Key? key}) : super(key: key);
@@ -798,6 +800,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 const VendorApplicationPage()),
                       ),
                     ),
+                  // 🛒 Online Market Paneli / Başvuru
+                  Builder(
+                    builder: (context) {
+                      final marketUid =
+                          FirebaseAuth.instance.currentUser?.uid ?? '';
+                      if (marketUid.isEmpty) return const SizedBox.shrink();
+                      return StreamBuilder<DocumentSnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('markets')
+                            .doc(marketUid)
+                            .snapshots(),
+                        builder: (context, mSnap) {
+                          final hasMarket = mSnap.hasData &&
+                              mSnap.data!.exists &&
+                              ((mSnap.data!.data()
+                                          as Map<String, dynamic>?)?['status'] ??
+                                      'active') ==
+                                  'active';
+                          if (hasMarket || isAdmin) {
+                            return _menuItem(
+                              Icons.local_grocery_store_rounded,
+                              "Online Marketimi Yönet",
+                              isDark: isDark,
+                              color: const Color(0xFF5D3EBC),
+                              trailingText: "Panel",
+                              onTap: () => Navigator.push(
+                                context,
+                                CupertinoPageRoute(
+                                  builder: (_) => MarketSellerDashboard(
+                                      marketId: marketUid),
+                                ),
+                              ),
+                            );
+                          }
+                          return _menuItem(
+                            Icons.local_grocery_store_outlined,
+                            "Online Market Aç (Ücretsiz)",
+                            isDark: isDark,
+                            color: const Color(0xFF5D3EBC),
+                            onTap: () => Navigator.push(
+                              context,
+                              CupertinoPageRoute(
+                                builder: (_) => const MarketApplicationPage(),
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
                   if (role == 'vendor_pending')
                     _menuItem(Icons.hourglass_empty, "Başvuru İnceleniyor",
                         isDark: isDark, color: Colors.grey),

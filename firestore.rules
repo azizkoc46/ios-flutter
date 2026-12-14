@@ -588,5 +588,29 @@ service cloud.firestore {
       allow create: if true;
       allow update, delete: if isAdmin();
     }
+
+    // ── Online Market Sipariş Sistemi ────────────────────────────────────────
+    match /markets/{marketId} {
+      allow read: if true;
+      allow create: if isAdmin() || (signedIn() && request.auth.uid == marketId);
+      allow update, delete: if isAdmin() || (signedIn() && (
+        request.auth.uid == marketId ||
+        resource.data.get('ownerId', '') == request.auth.uid
+      ));
+    }
+
+    match /market_products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() || (signedIn() && (
+        request.resource.data.get('ownerId', '') == request.auth.uid ||
+        request.resource.data.get('sellerId', '') == request.auth.uid ||
+        request.resource.data.get('marketId', '') == request.auth.uid
+      ));
+      allow update, delete: if isAdmin() || (signedIn() && (
+        resource.data.get('ownerId', '') == request.auth.uid ||
+        resource.data.get('sellerId', '') == request.auth.uid ||
+        resource.data.get('marketId', '') == request.auth.uid
+      ));
+    }
   }
 }
