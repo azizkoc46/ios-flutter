@@ -14,9 +14,10 @@ import 'package:pazarcik_portal/auth/auth.dart';
 import 'package:pazarcik_portal/auth/phone_otp_page.dart';
 import 'package:pazarcik_portal/core/order_legal_contract.dart';
 
-// Tema Renkleri
-const Color trendyolOrange = Color(0xfff27a1a);
+const Color trendyolOrange = Color(0xFFFF6B00);
 const Color iosBg = Color(0xFFF2F2F7);
+const Color _iosBlue = Color(0xFF007AFF);
+const Color _iosGreen = Color(0xFF34C759);
 
 class OrderSummaryScreen extends StatefulWidget {
   final List<CartItem> cartItems;
@@ -41,15 +42,41 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
   final _orderNoteController = TextEditingController();
 
   bool isLoading = false;
-  bool _isSubmitting = false; // FIX: çift sipariş gönderme koruması
+  bool _isSubmitting = false;
   bool _checkingPhone = true;
   VerifiedPhoneResult? _phoneStatus;
+
   List<String> storeNeighborhoods = [];
+  Map<String, DeliveryZoneRule> _zoneRulesMap = {};
+  List<String> _availablePayments = ['Kapıda Nakit', 'Kapıda Kredi Kartı'];
+  String _selectedPayment = 'Kapıda Nakit';
+  String _storeDisplayName = '';
+
+  DeliveryZoneRule? get _activeZoneRule =>
+      selectedMahalle != null ? _zoneRulesMap[selectedMahalle!] : null;
+
+  double get _deliveryFee =>
+      _activeZoneRule?.computeDeliveryFee(widget.totalAmount) ?? 0.0;
+
+  double get _minOrderRequired => _activeZoneRule?.minOrder ?? 0.0;
+
+  double get _grandTotal => widget.totalAmount + _deliveryFee;
+
+  bool get _meetsMinOrder =>
+      _minOrderRequired <= 0 || widget.totalAmount >= _minOrderRequired;
 
   @override
   void initState() {
     super.initState();
     _initData();
+  }
+
+  @override
+  void dispose() {
+    _phoneController.dispose();
+    _addressDescController.dispose();
+    _orderNoteController.dispose();
+    super.dispose();
   }
 
   Future<void> _initData() async {
@@ -68,15 +95,41 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         }
         return;
       }
-      String vendorId = widget.cartItems[0].sellerId;
-      var storeDoc = await FirebaseFirestore.instance
+      final vendorId = widget.cartItems[0].sellerId;
+      final storeDoc = await FirebaseFirestore.instance
           .collection('customers')
           .doc(vendorId)
           .get();
+      final data = storeDoc.data() ?? const <String, dynamic>{};
 
-      final neighborhoods =
-          readDeliveryNeighborhoods(storeDoc.data()?['deliveryZones']);
-      if (mounted) setState(() => storeNeighborhoods = neighborhoods);
+      final rules = readDeliveryZoneRules(data['deliveryZones']);
+      final neighborhoods = readDeliveryNeighborhoods(data['deliveryZones']);
+
+      final payments = <String>[];
+      if (data['acceptCash'] != false) payments.add('Kapıda Nakit');
+      if (data['acceptCard'] != false) payments.add('Kapıda Kredi Kartı');
+      if (data['acceptOnline'] == true) payments.add('IBAN / Havale');
+      if (payments.isEmpty) payments.add('Kapıda Nakit');
+
+      final sName = (data['restaurantName'] ??
+              data['storeName'] ??
+              data['businessName'] ??
+              data['fullname'] ??
+              '')
+          .toString()
+          .trim();
+
+      if (mounted) {
+        setState(() {
+          _storeDisplayName = sName;
+          storeNeighborhoods = neighborhoods;
+          _zoneRulesMap = {for (final r in rules) r.neighborhood: r};
+          _availablePayments = payments;
+          if (!payments.contains(_selectedPayment)) {
+            _selectedPayment = payments.first;
+          }
+        });
+      }
     } catch (e) {
       debugPrint("Mahalle çekme hatası: $e");
       if (mounted) {
@@ -92,7 +145,7 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       return;
     }
     final phoneStatus = await OrderLegalService.checkPhoneVerification();
-    var userDoc = await FirebaseFirestore.instance
+    final userDoc = await FirebaseFirestore.instance
         .collection('customers')
         .doc(userId)
         .get();
@@ -101,19 +154,20 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       _phoneStatus = phoneStatus;
       _checkingPhone = false;
       if (userDoc.exists) {
-        var data = userDoc.data() as Map<String, dynamic>;
+        final data = userDoc.data() as Map<String, dynamic>;
         _phoneController.text =
             (phoneStatus.isVerified && phoneStatus.phoneNumber.isNotEmpty)
                 ? phoneStatus.phoneNumber
                 : (data['phone'] ?? "");
         if (data['savedAddress'] != null) {
-          var addr = data['savedAddress'];
-          String savedM = addr['mahalle'] ?? "";
+          final addr = data['savedAddress'];
+          final savedM = (addr['mahalle'] ?? "").toString();
           if (storeNeighborhoods.contains(savedM)) {
             selectedMahalle = savedM;
           }
         }
-        _addressDescController.text = data['savedAddress']?['tarif'] ?? "";
+        _addressDescController.text =
+            (data['savedAddress']?['tarif'] ?? "").toString();
       } else if (phoneStatus.isVerified) {
         _phoneController.text = phoneStatus.phoneNumber;
       }
@@ -140,7 +194,6 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     });
   }
 
-  // Bildirim Cloud Function kuyruğu üzerinden gönderilir (güvenli)
   Future<void> _sendOrderPushNotification(
       String sellerId, String customerName, double amount) async {
     try {
@@ -158,7 +211,6 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     }
   }
 
-  // FIX: Çift sipariş gönderme koruması + Zorunlu Telefon Doğrulaması + Her Siparişte Yasal Sözleşme
   Future<void> _handleOrderConfirmation() async {
     if (_isSubmitting || isLoading) return;
     if (userId.isEmpty) {
@@ -172,6 +224,13 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     if (selectedMahalle == null || _addressDescController.text.trim().isEmpty) {
       _showErrorSnackBar(
           "Lütfen teslimat mahallesi ve adres tarifini eksiksiz doldurun.");
+      return;
+    }
+
+    if (!_meetsMinOrder) {
+      final diff = (_minOrderRequired - widget.totalAmount).toStringAsFixed(2);
+      _showErrorSnackBar(
+          "$selectedMahalle için minimum sepet tutarı ₺${_minOrderRequired.toStringAsFixed(0)}'dir. Lütfen ₺$diff daha ürün ekleyin.");
       return;
     }
 
@@ -213,17 +272,20 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
               '')
           .toString()
           .trim();
-      var userDoc = await FirebaseFirestore.instance
+      final userDoc = await FirebaseFirestore.instance
           .collection('customers')
           .doc(userId)
           .get();
-      String customerName =
+      final customerName =
           userDoc.data()?['fullname'] ?? verifiedStatus.fullName;
 
       // 2) HER SİPARİŞTE ZORUNLU OKUMA TAKİPLİ YASAL SÖZLEŞME POP-UP
       if (mounted) setState(() => isLoading = false);
       final fullAddress =
-          "$selectedMahalle Mah. - ${_addressDescController.text.trim()}";
+          "$selectedMahalle - ${_addressDescController.text.trim()}";
+      final fee = _deliveryFee;
+      final grandTotal = _grandTotal;
+
       final acceptance = await OrderLegalService.showContractPopup(
         context,
         orderType: 'yemek',
@@ -235,12 +297,14 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         sellerId: vendorId,
         sellerName:
             storeName.isNotEmpty ? storeName : 'Pazarcık Esnaf İşletmesi',
-        paymentMethod: 'Kapıda Ödeme (Nakit / Kart)',
-        totalAmount: widget.totalAmount,
-        itemLines: widget.cartItems
-            .map((e) =>
-                '${e.quantity}x ${e.prodName} - ₺${e.totalPrice.toStringAsFixed(2)}')
-            .toList(),
+        paymentMethod: _selectedPayment,
+        totalAmount: grandTotal,
+        itemLines: [
+          ...widget.cartItems.map((e) =>
+              '${e.quantity}x ${e.prodName} - ₺${e.totalPrice.toStringAsFixed(2)}'),
+          if (fee > 0)
+            'Kurye / Teslimat Ücreti ($selectedMahalle) - ₺${fee.toStringAsFixed(2)}',
+        ],
       );
       if (acceptance == null || !mounted) {
         return;
@@ -257,7 +321,8 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
       }, SetOptions(merge: true));
 
       // 4. Siparişi Orders Koleksiyonuna Kaydet
-      var newOrderRef = FirebaseFirestore.instance.collection('orders').doc();
+      final newOrderRef = FirebaseFirestore.instance.collection('orders').doc();
+      final etaMin = _activeZoneRule?.estimatedMinutes ?? 30;
 
       await newOrderRef.set({
         'orderId': newOrderRef.id,
@@ -265,12 +330,17 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         'customerId': userId,
         'customerName': customerName,
         'customerPhone': verifiedStatus.phoneNumber,
+        'neighborhood': selectedMahalle,
         'deliveryAddress': fullAddress,
         'orderNote': _orderNoteController.text.trim(),
+        'paymentMethod': _selectedPayment,
         'sellerId': vendorId,
         if (storeName.isNotEmpty) 'restaurantName': storeName,
         if (storeName.isNotEmpty) 'storeName': storeName,
-        'totalAmount': widget.totalAmount,
+        'subtotal': widget.totalAmount,
+        'deliveryFee': fee,
+        'estimatedMinutes': etaMin,
+        'totalAmount': grandTotal,
         'orderDate': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
@@ -305,21 +375,19 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         'to': vendorId,
         'title': 'Yeni Sipariş! 🛍️',
         'message':
-            '$customerName isimli müşteriden ₺${widget.totalAmount.toStringAsFixed(2)} tutarında yeni sipariş geldi.',
+            '$customerName ($selectedMahalle) • ₺${grandTotal.toStringAsFixed(2)} • $_selectedPayment',
         'time': FieldValue.serverTimestamp(),
         'isRead': false,
         'type': 'order',
         'orderId': newOrderRef.id,
       });
 
-      // 6. ESNAFIN TELEFONUNU BİLDİRİMLE UYAR
-      await _sendOrderPushNotification(
-          vendorId, customerName, widget.totalAmount);
+      await _sendOrderPushNotification(vendorId, customerName, grandTotal);
 
       await AdminNotificationService.instance.notifyAdmin(
         title: 'Yeni yemek siparişi',
         body:
-            '${storeName.isNotEmpty ? storeName : 'Restoran'} - $customerName - ₺${widget.totalAmount.toStringAsFixed(2)}',
+            '${storeName.isNotEmpty ? storeName : 'Restoran'} - $customerName ($selectedMahalle) - ₺${grandTotal.toStringAsFixed(2)}',
         type: AdminNotifType.storeOrder,
         docId: newOrderRef.id,
         extra: {
@@ -330,7 +398,6 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
         },
       );
 
-      // 7. Sepeti Temizle ve Başarı Diyaloğunu Göster
       if (!mounted) return;
       Provider.of<CartData>(context, listen: false).clearCart();
 
@@ -351,232 +418,592 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-          content: Text(msg),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating),
+        content: Text(msg),
+        backgroundColor: Colors.redAccent,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final zone = _activeZoneRule;
+
     return Scaffold(
       backgroundColor: iosBg,
       appBar: AppBar(
-        title: Text("Sipariş Özeti",
-            style: GoogleFonts.inter(
-                color: Colors.black,
-                fontWeight: FontWeight.w800,
-                fontSize: 18)),
+        title: Column(
+          children: [
+            Text(
+              "Sipariş Özeti",
+              style: GoogleFonts.inter(
+                color: const Color(0xFF1C1C1E),
+                fontWeight: FontWeight.w900,
+                fontSize: 17,
+                letterSpacing: -0.3,
+              ),
+            ),
+            if (_storeDisplayName.isNotEmpty)
+              Text(
+                _storeDisplayName,
+                style: GoogleFonts.inter(
+                    color: Colors.black45,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600),
+              ),
+          ],
+        ),
         backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         centerTitle: true,
         leading: IconButton(
-            icon: const Icon(CupertinoIcons.back, color: Colors.black),
-            onPressed: () => Navigator.pop(context)),
+          icon: const Icon(CupertinoIcons.back, color: _iosBlue),
+          onPressed: () => Navigator.pop(context),
+        ),
       ),
       body: isLoading
           ? const Center(child: CupertinoActivityIndicator(radius: 15))
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              physics: const BouncingScrollPhysics(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionHeader("Teslimat Bilgileri"),
-                  const SizedBox(height: 12),
-                  CheckoutPhoneStatusBanner(
-                    isLoading: _checkingPhone,
-                    status: _phoneStatus,
-                    onVerifyPressed: _openPhoneVerification,
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _sectionHeader("TESLİMAT BÖLGESİ & BİLGİLER"),
+                      const SizedBox(height: 10),
+                      CheckoutPhoneStatusBanner(
+                        isLoading: _checkingPhone,
+                        status: _phoneStatus,
+                        onVerifyPressed: _openPhoneVerification,
+                      ),
+                      const SizedBox(height: 12),
+
+                      // iOS Grouped Delivery Card
+                      _iosCard(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 8),
+                        child: Column(
+                          children: [
+                            _buildMahalleSelectorTile(zone),
+                            _hairline(),
+                            _iosInputField(
+                              _phoneController,
+                              _phoneStatus?.isVerified == true
+                                  ? "Onaylı Telefon Numarası"
+                                  : "Telefon Numarası (Doğrulama Gerekli)",
+                              CupertinoIcons.phone_fill,
+                              _iosGreen,
+                              TextInputType.phone,
+                              readOnly: _phoneStatus?.isVerified == true,
+                            ),
+                            _hairline(),
+                            _iosInputField(
+                              _addressDescController,
+                              "Sokak, Bina, Daire ve Adres Tarifi",
+                              CupertinoIcons.map_pin_ellipse,
+                              trendyolOrange,
+                              TextInputType.multiline,
+                              maxLines: 2,
+                            ),
+                            _hairline(),
+                            _iosInputField(
+                              _orderNoteController,
+                              "Sipariş Notu (Örn: Acısız, zile basmayın)",
+                              CupertinoIcons.doc_text_fill,
+                              _iosBlue,
+                              TextInputType.text,
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // Seçilen Mahalle Kuralı Özeti & Min. Tutar Uyarısı
+                      if (zone != null) ...[
+                        const SizedBox(height: 12),
+                        _buildZoneRuleFeedbackCard(zone),
+                      ],
+
+                      const SizedBox(height: 22),
+                      _sectionHeader("ÖDEME YÖNTEMİ"),
+                      const SizedBox(height: 10),
+                      _iosCard(
+                        padding: const EdgeInsets.all(10),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: _availablePayments.map((method) {
+                            final selected = _selectedPayment == method;
+                            return ChoiceChip(
+                              selected: selected,
+                              selectedColor: trendyolOrange,
+                              backgroundColor: iosBg,
+                              label: Text(
+                                method,
+                                style: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: selected
+                                      ? Colors.white
+                                      : const Color(0xFF1C1C1E),
+                                ),
+                              ),
+                              onSelected: (_) =>
+                                  setState(() => _selectedPayment = method),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+
+                      const SizedBox(height: 22),
+                      _sectionHeader("SİPARİŞ İÇERİĞİ & TUTAR"),
+                      const SizedBox(height: 10),
+                      _buildOrderItemsAndTotalsCard(),
+                    ],
                   ),
-                  const SizedBox(height: 12),
-                  _buildModernField(
-                    _phoneController,
-                    _phoneStatus?.isVerified == true
-                        ? "Onaylı Telefon Numarası"
-                        : "Telefon Numarası (Doğrulama Gerekli)",
-                    CupertinoIcons.device_phone_portrait,
-                    TextInputType.phone,
-                    readOnly: _phoneStatus?.isVerified == true,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildMahalleDropdown(),
-                  const SizedBox(height: 12),
-                  _buildModernField(
-                      _addressDescController,
-                      "Adres Tarifi / Kapı No",
-                      CupertinoIcons.map_pin_ellipse,
-                      TextInputType.multiline,
-                      maxLines: 2),
-                  const SizedBox(height: 12),
-                  _buildModernField(
-                      _orderNoteController,
-                      "Sipariş Notu (Opsiyonel)",
-                      CupertinoIcons.doc_text,
-                      TextInputType.text),
-                  const SizedBox(height: 30),
-                  _sectionHeader("Sipariş İçeriği"),
-                  const SizedBox(height: 12),
-                  _buildOrderItemsList(),
-                  const SizedBox(height: 120),
-                ],
+                ),
               ),
             ),
       bottomSheet: _buildBottomConfirmBar(),
     );
   }
 
-  Widget _sectionHeader(String title) => Text(title,
-      style: GoogleFonts.inter(
-          fontSize: 16, fontWeight: FontWeight.w800, color: Colors.black87));
+  Widget _sectionHeader(String title) => Padding(
+        padding: const EdgeInsets.only(left: 10),
+        child: Text(
+          title,
+          style: GoogleFonts.inter(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w800,
+            color: const Color(0xFF6E6E73),
+            letterSpacing: 0.4,
+          ),
+        ),
+      );
 
-  Widget _buildModernField(TextEditingController controller, String hint,
-      IconData icon, TextInputType type,
-      {int maxLines = 1, bool readOnly = false}) {
-    return Container(
-      decoration: BoxDecoration(
-          color: readOnly ? const Color(0xFFECFDF5) : Colors.white,
-          borderRadius: BorderRadius.circular(15),
+  Widget _iosCard({required Widget child, EdgeInsets? padding}) => Container(
+        width: double.infinity,
+        padding: padding ?? const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(22),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03), blurRadius: 10)
-          ]),
-      child: TextField(
-        controller: controller,
-        keyboardType: type,
-        maxLines: maxLines,
-        readOnly: readOnly,
-        style: GoogleFonts.inter(fontSize: 14),
-        decoration: InputDecoration(
-          hintText: hint,
-          prefixIcon: Icon(icon, color: trendyolOrange, size: 20),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(15),
-              borderSide: BorderSide.none),
-          filled: true,
-          fillColor: readOnly ? const Color(0xFFECFDF5) : Colors.white,
-          contentPadding: const EdgeInsets.all(16),
+              color: Colors.black.withValues(alpha: 0.035),
+              blurRadius: 16,
+              offset: const Offset(0, 5),
+            ),
+          ],
         ),
+        child: child,
+      );
+
+  Widget _hairline() => Divider(
+        height: 1,
+        thickness: 0.6,
+        color: Colors.black.withValues(alpha: 0.06),
+      );
+
+  Widget _buildMahalleSelectorTile(DeliveryZoneRule? zone) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: trendyolOrange.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Icon(CupertinoIcons.location_solid,
+            color: trendyolOrange, size: 18),
+      ),
+      title: Text(
+        selectedMahalle ?? "Teslimat Mahallesi Seçin *",
+        overflow: TextOverflow.ellipsis,
+        style: GoogleFonts.inter(
+          fontSize: 14,
+          color:
+              selectedMahalle == null ? Colors.black38 : const Color(0xFF1C1C1E),
+          fontWeight:
+              selectedMahalle == null ? FontWeight.w600 : FontWeight.w800,
+        ),
+      ),
+      subtitle: zone != null
+          ? Text(
+              'Min ₺${zone.minOrder.toInt()} • Kurye ${_deliveryFee <= 0 ? "Ücretsiz" : "₺${_deliveryFee.toInt()}"} • ~${zone.estimatedMinutes} dk',
+              style: const TextStyle(
+                  fontSize: 11.5,
+                  color: _iosBlue,
+                  fontWeight: FontWeight.w700),
+            )
+          : const Text(
+              'Mahallenize göre kurye ücreti ve min. sepet görünür',
+              style: TextStyle(fontSize: 11, color: Colors.black45),
+            ),
+      trailing: const Icon(CupertinoIcons.chevron_down,
+          size: 16, color: Colors.black38),
+      onTap: _showNeighborhoodPicker,
+    );
+  }
+
+  Widget _buildZoneRuleFeedbackCard(DeliveryZoneRule zone) {
+    if (!_meetsMinOrder) {
+      final remaining = (_minOrderRequired - widget.totalAmount);
+      final pct = (widget.totalAmount / _minOrderRequired).clamp(0.0, 1.0);
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.orange.shade200),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.info_rounded,
+                    color: Colors.deepOrange, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${zone.neighborhood} için min. sepet tutarı ₺${zone.minOrder.toStringAsFixed(0)}',
+                    style: GoogleFonts.inter(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 12.5,
+                      color: const Color(0xFF9A3412),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: pct,
+                minHeight: 7,
+                backgroundColor: Colors.orange.shade100,
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(Colors.deepOrange),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Sipariş verebilmek için sepetinize ₺${remaining.toStringAsFixed(2)} daha ürün eklemelisiniz.',
+              style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF9A3412)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final freeThresholdMsg = zone.freeDeliveryOver > 0 &&
+            zone.deliveryFee > 0 &&
+            widget.totalAmount < zone.freeDeliveryOver
+        ? ' • ₺${(zone.freeDeliveryOver - widget.totalAmount).toStringAsFixed(0)} daha eklerseniz kurye ücretsiz!'
+        : '';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Icon(CupertinoIcons.checkmark_seal_fill,
+              color: _iosGreen, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '${zone.neighborhood}: ~${zone.estimatedMinutes} dk teslimat • ${_deliveryFee <= 0 ? "Ücretsiz Kurye 🎉" : "Kurye ₺${_deliveryFee.toStringAsFixed(0)}"}$freeThresholdMsg',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF065F46),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildMahalleDropdown() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(15),
-          boxShadow: [
-            BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03), blurRadius: 10)
-          ]),
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(CupertinoIcons.location_solid,
-            color: trendyolOrange, size: 20),
-        title: Text(selectedMahalle ?? "Teslimat Mahallesi Seçin",
-            overflow: TextOverflow.ellipsis,
+  Widget _iosInputField(
+    TextEditingController controller,
+    String hint,
+    IconData icon,
+    Color iconColor,
+    TextInputType type, {
+    int maxLines = 1,
+    bool readOnly = false,
+  }) {
+    return Row(
+      crossAxisAlignment:
+          maxLines > 1 ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: maxLines > 1 ? 12 : 0),
+          child: Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: iconColor, size: 17),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: TextField(
+            controller: controller,
+            keyboardType: type,
+            maxLines: maxLines,
+            readOnly: readOnly,
             style: GoogleFonts.inter(
-                fontSize: 14,
-                color: selectedMahalle == null ? Colors.grey : Colors.black87,
-                fontWeight: selectedMahalle == null
-                    ? FontWeight.normal
-                    : FontWeight.w600)),
-        trailing: const Icon(CupertinoIcons.chevron_down, size: 18),
-        onTap: _showNeighborhoodPicker,
-      ),
+              fontSize: 14,
+              fontWeight: readOnly ? FontWeight.w800 : FontWeight.w600,
+              color: readOnly
+                  ? const Color(0xFF065F46)
+                  : const Color(0xFF1C1C1E),
+            ),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(color: Colors.black38, fontSize: 13.5),
+              border: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 13),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
   Future<void> _showNeighborhoodPicker() async {
+    String q = '';
     final picked = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => FractionallySizedBox(
-        heightFactor: 0.82,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 8, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('Teslimat Mahallesi',
-                        style: GoogleFonts.inter(
-                            fontSize: 18, fontWeight: FontWeight.w800)),
-                  ),
-                  IconButton(
-                    tooltip: 'Kapat',
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(CupertinoIcons.xmark_circle_fill),
-                  ),
-                ],
-              ),
+      backgroundColor: Colors.transparent,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setMState) {
+          final filtered = storeNeighborhoods
+              .where((m) => q.isEmpty || m.toLowerCase().contains(q))
+              .toList();
+          return Container(
+            height: MediaQuery.of(context).size.height * 0.84,
+            decoration: const BoxDecoration(
+              color: iosBg,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView.separated(
-                itemCount: storeNeighborhoods.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final neighborhood = storeNeighborhoods[index];
-                  return ListTile(
-                    title: Text(neighborhood),
-                    trailing: selectedMahalle == neighborhood
-                        ? const Icon(CupertinoIcons.check_mark_circled_solid,
-                            color: trendyolOrange)
-                        : null,
-                    onTap: () => Navigator.pop(context, neighborhood),
-                  );
-                },
-              ),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 10, 12),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Teslimat Mahallesi Seçin',
+                              style: GoogleFonts.inter(
+                                  fontSize: 18, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(CupertinoIcons.xmark_circle_fill,
+                                color: Colors.black38),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      CupertinoSearchTextField(
+                        placeholder: 'Mahalle ara...',
+                        onChanged: (v) =>
+                            setMState(() => q = v.toLowerCase().trim()),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(14),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final neighborhood = filtered[index];
+                      final rule = _zoneRulesMap[neighborhood];
+                      final isSel = selectedMahalle == neighborhood;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                          title: Text(
+                            neighborhood,
+                            style: GoogleFonts.inter(
+                              fontWeight:
+                                  isSel ? FontWeight.w900 : FontWeight.w700,
+                              fontSize: 14,
+                            ),
+                          ),
+                          subtitle: rule != null
+                              ? Text(
+                                  'Min ₺${rule.minOrder.toInt()} • Kurye ${rule.deliveryFee <= 0 ? "Ücretsiz" : "₺${rule.deliveryFee.toInt()}"} • ~${rule.estimatedMinutes} dk',
+                                  style: const TextStyle(
+                                      fontSize: 11.5, color: _iosBlue),
+                                )
+                              : null,
+                          trailing: isSel
+                              ? const Icon(
+                                  CupertinoIcons.check_mark_circled_solid,
+                                  color: trendyolOrange)
+                              : null,
+                          onTap: () => Navigator.pop(context, neighborhood),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
     if (picked != null && mounted) setState(() => selectedMahalle = picked);
   }
 
-  Widget _buildOrderItemsList() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-          color: Colors.white, borderRadius: BorderRadius.circular(20)),
+  Widget _buildOrderItemsAndTotalsCard() {
+    return _iosCard(
       child: Column(
-        children: widget.cartItems
-            .map((item) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text("${item.quantity}x ${item.prodName}",
-                          style: GoogleFonts.inter(
-                              fontWeight: FontWeight.w600, fontSize: 13)),
-                      Text("₺${item.totalPrice.toStringAsFixed(2)}",
-                          style: GoogleFonts.inter(
-                              color: Colors.grey, fontWeight: FontWeight.w700)),
-                    ],
+        children: [
+          ...widget.cartItems.map(
+            (item) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: trendyolOrange.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${item.quantity}x',
+                      style: GoogleFonts.inter(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                          color: trendyolOrange),
+                    ),
                   ),
-                ))
-            .toList(),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item.prodName,
+                      style: GoogleFonts.inter(
+                          fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                  ),
+                  Text(
+                    '₺${item.totalPrice.toStringAsFixed(2)}',
+                    style: GoogleFonts.inter(
+                        color: Colors.black87,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _hairline(),
+          const SizedBox(height: 10),
+          _totalRow('Ürünler Toplamı', '₺${widget.totalAmount.toStringAsFixed(2)}'),
+          const SizedBox(height: 5),
+          _totalRow(
+            'Kurye / Teslimat Ücreti',
+            _deliveryFee <= 0
+                ? 'ÜCRETSİZ 🎉'
+                : '₺${_deliveryFee.toStringAsFixed(2)}',
+            valueColor: _deliveryFee <= 0 ? _iosGreen : Colors.black87,
+          ),
+          const SizedBox(height: 8),
+          _hairline(),
+          const SizedBox(height: 8),
+          _totalRow(
+            'Genel Toplam',
+            '₺${_grandTotal.toStringAsFixed(2)}',
+            bold: true,
+            valueColor: trendyolOrange,
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _totalRow(String label, String val,
+      {bool bold = false, Color? valueColor}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: bold ? 15 : 13,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+            color: bold ? const Color(0xFF1C1C1E) : Colors.black54,
+          ),
+        ),
+        Text(
+          val,
+          style: GoogleFonts.inter(
+            fontSize: bold ? 18 : 13.5,
+            fontWeight: bold ? FontWeight.w900 : FontWeight.w800,
+            color: valueColor ?? const Color(0xFF1C1C1E),
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildBottomConfirmBar() {
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
-          boxShadow: [
-            BoxShadow(
-                color: Colors.black12, blurRadius: 10, offset: Offset(0, -2))
-          ]),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
       child: SafeArea(
+        top: false,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -584,31 +1011,48 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text("Toplam Tutar",
-                    style: TextStyle(color: Colors.grey, fontSize: 12)),
-                Text("₺${widget.totalAmount.toStringAsFixed(2)}",
-                    style: GoogleFonts.inter(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        color: trendyolOrange)),
+                Text(
+                  _deliveryFee > 0 ? "Kurye Dahil Toplam" : "Toplam Tutar",
+                  style: const TextStyle(
+                      color: Colors.black45,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  "₺${_grandTotal.toStringAsFixed(2)}",
+                  style: GoogleFonts.inter(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: trendyolOrange,
+                    letterSpacing: -0.5,
+                  ),
+                ),
               ],
             ),
-            ElevatedButton(
+            ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: trendyolOrange,
+                backgroundColor:
+                    _meetsMinOrder ? trendyolOrange : Colors.grey.shade400,
+                foregroundColor: Colors.white,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15)),
+                    borderRadius: BorderRadius.circular(16)),
                 elevation: 0,
               ),
               onPressed: isLoading ? null : _handleOrderConfirmation,
-              child: isLoading
-                  ? const CupertinoActivityIndicator(color: Colors.white)
-                  : const Text("SİPARİŞİ ONAYLA",
-                      style: TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.bold)),
-            )
+              icon: isLoading
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CupertinoActivityIndicator(color: Colors.white),
+                    )
+                  : const Icon(CupertinoIcons.checkmark_shield_fill, size: 18),
+              label: const Text(
+                "SİPARİŞİ ONAYLA",
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+              ),
+            ),
           ],
         ),
       ),
@@ -617,36 +1061,46 @@ class _OrderSummaryScreenState extends State<OrderSummaryScreen> {
 
   Widget _buildSuccessDialog(BuildContext context) {
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40.0, horizontal: 20),
+        padding: const EdgeInsets.symmetric(vertical: 34.0, horizontal: 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(CupertinoIcons.check_mark_circled_solid,
-                size: 100, color: Colors.green),
-            const SizedBox(height: 20),
-            Text("Harika! Siparişin Alındı",
-                style: GoogleFonts.inter(
-                    fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 10),
-            const Text("Pazarcık esnafı siparişinizi hazırlamaya başlıyor.",
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.black54)),
-            const SizedBox(height: 30),
+                size: 88, color: _iosGreen),
+            const SizedBox(height: 18),
+            Text(
+              "Harika! Siparişin Alındı",
+              style: GoogleFonts.inter(
+                  fontSize: 20, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              "Pazarcık esnafı siparişinizi hazırlamaya başlıyor. Durum güncellemeleri telefonunuza otomatik sesli bildirim olarak gelecektir.",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.black54, height: 1.4),
+            ),
+            const SizedBox(height: 24),
             SizedBox(
               width: double.infinity,
-              height: 55,
+              height: 52,
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: trendyolOrange,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(15))),
+                  backgroundColor: trendyolOrange,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                ),
                 onPressed: () =>
                     Navigator.of(context).popUntil((route) => route.isFirst),
-                child: const Text("Ana Sayfaya Dön",
-                    style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.bold)),
+                child: const Text(
+                  "Ana Sayfaya Dön",
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15),
+                ),
               ),
             ),
           ],

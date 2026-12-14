@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/services/courier_service.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/seller/dashboard_screens/manage_couriers.dart';
 import 'package:pazarcik_portal/utils/portal_file_upload.dart';
+import 'package:pazarcik_portal/widgets/seller_notification_banner.dart';
 import '../market_categories.dart';
 import '../models/market_models.dart';
 import '../services/barcode_ai_service.dart';
@@ -99,13 +100,24 @@ class _MarketSellerDashboardState extends State<MarketSellerDashboard>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabCtrl,
+      body: Column(
         children: [
-          _SellerOrdersTab(marketId: widget.marketId),
-          _SellerProductsTab(marketId: widget.marketId),
-          _SellerSettingsTab(marketId: widget.marketId),
-          _SellerSummaryTab(marketId: widget.marketId),
+          SellerNotificationBanner(
+            sellerUid: widget.marketId,
+            marketId: widget.marketId,
+            onOpenOrdersTap: () => _tabCtrl.animateTo(0),
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabCtrl,
+              children: [
+                _SellerOrdersTab(marketId: widget.marketId),
+                _SellerProductsTab(marketId: widget.marketId),
+                _SellerSettingsTab(marketId: widget.marketId),
+                _SellerSummaryTab(marketId: widget.marketId),
+              ],
+            ),
+          ),
         ],
       ),
     );

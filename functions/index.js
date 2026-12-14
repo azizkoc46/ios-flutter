@@ -8,7 +8,7 @@
  */
 
 const {setGlobalOptions} = require("firebase-functions");
-const {onDocumentCreated} = require("firebase-functions/v2/firestore");
+const {onDocumentCreated, onDocumentUpdated} = require("firebase-functions/v2/firestore");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const logger = require("firebase-functions/logger");
@@ -80,18 +80,30 @@ async function requireAdmin(request) {
 }
 
 async function sendToUserOrTopic(userId, topic, message) {
-  const userDoc = await db.collection("customers").doc(userId).get();
-  const token = userDoc.exists ? String(userDoc.get("fcmToken") || "") : "";
-  if (token) {
+  const tokens = new Set();
+  const collections = ["customers", "sellers", "markets"];
+  for (const col of collections) {
     try {
-      return await admin.messaging().send({...message, token});
+      const snap = await db.collection(col).doc(userId).get();
+      if (snap.exists) {
+        const t = String(snap.get("fcmToken") || "").trim();
+        if (t) tokens.add(t);
+      }
+    } catch (_) {}
+  }
+
+  let sentId = null;
+  for (const token of tokens) {
+    try {
+      sentId = await admin.messaging().send({...message, token});
     } catch (error) {
-      logger.warn("Direct token delivery failed, using topic fallback", {
+      logger.warn("Direct token delivery failed", {
         userId,
         code: error && error.code,
       });
     }
   }
+  if (sentId) return sentId;
   return admin.messaging().send({...message, topic});
 }
 
@@ -1244,6 +1256,148 @@ exports.sendMarketReviewReminders = onSchedule(
       }
 
       logger.info(`Market 1-hour review reminders processed: ${sentCount} sent.`);
+    },
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// OTOMATİK SESLİ SATICI SİPARİŞ BİLDİRİMİ (Yemek + Market — orders onCreate)
+// ═════════════════════════════════════════════════════════════════════════════
+exports.onOrderCreatedAutoNotifySeller = onDocumentCreated(
+    "orders/{orderId}",
+    async (event) => {
+      const snap = event.data;
+      if (!snap) return;
+      const d = snap.data() || {};
+      const sellerId = String(d.sellerId || d.vendorId || d.marketId || "").trim();
+      if (!sellerId) return;
+
+      const isMarket = d.orderType === "market";
+      const customerName = String(d.customerName || "Müşteri");
+      const amount = Number(d.totalAmount || d.totalPrice || 0);
+      const neighborhood = String(d.neighborhood || "").trim();
+      const orderNum = String(d.orderNumber || "").trim();
+
+      const title = isMarket
+        ? `🛒 Yeni Market Siparişi${orderNum ? ` (#${orderNum})` : ""}!`
+        : "🍽️ Yeni Yemek Siparişi Geldi!";
+      const body = `${customerName}${neighborhood ? ` (${neighborhood})` : ""} • ₺${amount.toFixed(2)}`;
+
+      try {
+        await sendToUserOrTopic(sellerId, `seller_${sellerId}`, {
+          notification: {title, body},
+          data: cleanData({
+            type: isMarket ? "market_order" : "new_order",
+            orderId: event.params.orderId,
+            sellerId,
+            amount: amount.toFixed(2),
+            click_action: "FLUTTER_NOTIFICATION_CLICK",
+          }),
+          android: {
+            priority: "high",
+            ttl: 86400 * 1000,
+            notification: {
+              channelId: "seller_order_channel_v5",
+              sound: "default",
+              visibility: "public",
+            },
+          },
+          apns: {
+            payload: {
+              aps: {
+                sound: "default",
+                badge: 1,
+                "content-available": 1,
+              },
+            },
+          },
+          webpush: {
+            headers: {Urgency: "high"},
+            notification: {title, body, icon: "/icons/Icon-192.png"},
+          },
+        });
+      } catch (err) {
+        logger.warn("onOrderCreatedAutoNotifySeller failed", {
+          orderId: event.params.orderId,
+          err,
+        });
+      }
+    },
+);
+
+// ═════════════════════════════════════════════════════════════════════════════
+// OTOMATİK SESLİ ALICI SİPARİŞ DURUM BİLDİRİMİ (Yemek + Market — orders onUpdate)
+// ═════════════════════════════════════════════════════════════════════════════
+exports.onOrderStatusChangedAutoNotifyBuyer = onDocumentUpdated(
+    "orders/{orderId}",
+    async (event) => {
+      const before = event.data && event.data.before ? event.data.before.data() : null;
+      const after = event.data && event.data.after ? event.data.after.data() : null;
+      if (!before || !after) return;
+
+      const prevStatus = String(before.status || "").trim();
+      const nextStatus = String(after.status || "").trim();
+      if (!nextStatus || prevStatus === nextStatus) return;
+
+      const customerId = String(after.customerId || after.userId || "").trim();
+      if (!customerId) return;
+
+      const storeName = String(
+          after.storeName || after.restaurantName || "Pazarcık Esnafı",
+      ).trim();
+      const baseText = orderStatusText(nextStatus);
+      const title = baseText.title;
+      const body = `${storeName}: ${baseText.body}`;
+
+      try {
+        await sendToUserOrTopic(customerId, `customer_${customerId}`, {
+          notification: {title, body},
+          data: cleanData({
+            type: "order_status",
+            status: nextStatus,
+            orderId: event.params.orderId,
+            orderType: String(after.orderType || "yemek"),
+            targetType: "order_tracking",
+            targetId: event.params.orderId,
+            click_action: "FLUTTER_NOTIFICATION_CLICK",
+          }),
+          android: {
+            priority: "high",
+            notification: {
+              channelId: "customer_order_channel_v5",
+              sound: "default",
+              visibility: "public",
+            },
+          },
+          apns: {
+            payload: {
+              aps: {
+                sound: "default",
+                badge: 1,
+              },
+            },
+          },
+          webpush: {
+            headers: {Urgency: "high"},
+            notification: {title, body, icon: "/icons/Icon-192.png"},
+          },
+        });
+
+        await db.collection("notifications").add({
+          to: customerId,
+          title,
+          message: body,
+          orderId: event.params.orderId,
+          status: nextStatus,
+          type: "order_status",
+          isRead: false,
+          time: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      } catch (err) {
+        logger.warn("onOrderStatusChangedAutoNotifyBuyer failed", {
+          orderId: event.params.orderId,
+          err,
+        });
+      }
     },
 );
 

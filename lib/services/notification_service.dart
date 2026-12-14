@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -7,9 +8,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:pazarcik_portal/services/notification_router.dart';
+import 'package:pazarcik_portal/services/order_sound_alert.dart';
 import 'package:pazarcik_portal/widgets/interactive_poll_dialog.dart';
 import 'package:pazarcik_portal/widgets/cek_gonder_reply_dialog.dart';
 import 'package:timezone/data/latest.dart' as tz;
@@ -23,6 +26,28 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
   GlobalKey<NavigatorState>? navigatorKey;
+  StreamSubscription<User?>? _authSub;
+  StreamSubscription<QuerySnapshot>? _buyerOrderSub;
+  final Map<String, String> _knownBuyerOrderStatuses = {};
+  bool _buyerOrdersInitialized = false;
+
+  Future<void> _safeSubscribeTopic(String topic) async {
+    if (kIsWeb) return;
+    try {
+      await FirebaseMessaging.instance.subscribeToTopic(topic);
+    } catch (e) {
+      debugPrint('Topic abonelik uyarısı ($topic): $e');
+    }
+  }
+
+  Future<void> _safeUnsubscribeTopic(String topic) async {
+    if (kIsWeb) return;
+    try {
+      await FirebaseMessaging.instance.unsubscribeFromTopic(topic);
+    } catch (e) {
+      debugPrint('Topic çıkış uyarısı ($topic): $e');
+    }
+  }
 
   // --- KANALLAR ---
   // 🔥 Genel bildirimler
@@ -91,78 +116,282 @@ class NotificationService {
     }
 
     // 1. Bildirim İzinleri (Hem Android hem iOS için ses izni istenir)
-    await FirebaseMessaging.instance.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
+    try {
+      await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+    } catch (e) {
+      debugPrint('FCM izin isteme uyarısı: $e');
+    }
 
     // 2. Foreground Ayarları (Uygulama açıkken tepeden sesli düşmesi için)
-    await FirebaseMessaging.instance
-        .setForegroundNotificationPresentationOptions(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
+    if (!kIsWeb) {
+      try {
+        await FirebaseMessaging.instance
+            .setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+      } catch (_) {}
 
-    // 3. Android Kanallarını Sisteme Kaydet
-    final androidPlugin =
-        _localNotifications.resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.createNotificationChannel(mainChannel);
-    await androidPlugin?.createNotificationChannel(sellerOrderChannel);
-    await androidPlugin?.createNotificationChannel(customerOrderChannel);
-    await androidPlugin?.createNotificationChannel(namazChannel);
-    await androidPlugin?.createNotificationChannel(earthquakeChannel);
-    await androidPlugin?.createNotificationChannel(jobChannel);
+      // 3. Android Kanallarını Sisteme Kaydet
+      final androidPlugin =
+          _localNotifications.resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(mainChannel);
+      await androidPlugin?.createNotificationChannel(sellerOrderChannel);
+      await androidPlugin?.createNotificationChannel(customerOrderChannel);
+      await androidPlugin?.createNotificationChannel(namazChannel);
+      await androidPlugin?.createNotificationChannel(earthquakeChannel);
+      await androidPlugin?.createNotificationChannel(jobChannel);
 
-    // 4. Local Notifications Başlatma
-    const initSettings = InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/launcher_icon'),
-      iOS: DarwinInitializationSettings(),
-    );
+      // 4. Local Notifications Başlatma
+      const initSettings = InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/launcher_icon'),
+        iOS: DarwinInitializationSettings(),
+      );
 
-    await _localNotifications.initialize(
-      initSettings,
-      onDidReceiveNotificationResponse: (details) =>
-          _handleNotificationClick(details.payload),
-    );
+      await _localNotifications.initialize(
+        initSettings,
+        onDidReceiveNotificationResponse: (details) =>
+            _handleNotificationClick(details.payload),
+      );
+    }
 
-    // 5. Token İşlemleri
+    // 5. Token İşlemleri & Oturum Dinleyici (Alıcıya otomatik sesli sipariş bildirimi!)
     _saveToken();
     FirebaseMessaging.instance.onTokenRefresh.listen(_updateTokenInFirestore);
-    await FirebaseMessaging.instance.subscribeToTopic("all_users");
-    await FirebaseMessaging.instance.subscribeToTopic("pazarcik_duyuru");
+    _authSub?.cancel();
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null && !user.isAnonymous) {
+        _saveToken();
+        _startBuyerOrderWatcher(user.uid);
+      } else {
+        _buyerOrderSub?.cancel();
+        _knownBuyerOrderStatuses.clear();
+        _buyerOrdersInitialized = false;
+      }
+    });
+    final current = FirebaseAuth.instance.currentUser;
+    if (current != null && !current.isAnonymous) {
+      _startBuyerOrderWatcher(current.uid);
+    }
+
+    await _safeSubscribeTopic("all_users");
+    await _safeSubscribeTopic("pazarcik_duyuru");
 
     // 5b. Deprem bildirimleri (varsayılan: açık)
     final prefs = await SharedPreferences.getInstance();
     final earthquakeEnabled = prefs.getBool('earthquake_bildirim') ?? true;
     if (earthquakeEnabled) {
-      await FirebaseMessaging.instance.subscribeToTopic('earthquake_alerts');
+      await _safeSubscribeTopic('earthquake_alerts');
     } else {
-      await FirebaseMessaging.instance.unsubscribeFromTopic('earthquake_alerts');
+      await _safeUnsubscribeTopic('earthquake_alerts');
     }
 
     // 5c. İş İlanları bildirimleri (varsayılan: pasif)
     final jobNotifEnabled =
         prefs.getBool('is_job_notifications_enabled') ?? false;
     if (jobNotifEnabled) {
-      await FirebaseMessaging.instance.subscribeToTopic('is_ilanlari');
+      await _safeSubscribeTopic('is_ilanlari');
     } else {
-      await FirebaseMessaging.instance.unsubscribeFromTopic('is_ilanlari');
+      await _safeUnsubscribeTopic('is_ilanlari');
     }
 
-    // 6. Dinleyiciler
+    // 6. Dinleyiciler (Web dahil HER platformda aktif!)
     FirebaseMessaging.onMessage.listen(_showNotification);
     FirebaseMessaging.onMessageOpenedApp
         .listen((msg) => _handleNotificationClick(jsonEncode(msg.data)));
 
     // 7. Kapalıyken Tıklanma
-    RemoteMessage? initialMessage =
-        await FirebaseMessaging.instance.getInitialMessage();
-    if (initialMessage != null) {
-      Future.delayed(const Duration(seconds: 1),
-          () => _handleNotificationClick(jsonEncode(initialMessage.data)));
+    try {
+      RemoteMessage? initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
+      if (initialMessage != null) {
+        Future.delayed(const Duration(seconds: 1),
+            () => _handleNotificationClick(jsonEncode(initialMessage.data)));
+      }
+    } catch (_) {}
+  }
+
+  /// Alıcıya (müşteriye) sipariş durumu değiştiğinde ANINDA otomatik sesli bildirim & uyarı verir.
+  void _startBuyerOrderWatcher(String uid) {
+    _buyerOrderSub?.cancel();
+    _knownBuyerOrderStatuses.clear();
+    _buyerOrdersInitialized = false;
+
+    _buyerOrderSub = FirebaseFirestore.instance
+        .collection('orders')
+        .where('customerId', isEqualTo: uid)
+        .limit(25)
+        .snapshots()
+        .listen((snap) {
+      if (!_buyerOrdersInitialized) {
+        for (final doc in snap.docs) {
+          final st = (doc.data()['status'] ?? '').toString();
+          _knownBuyerOrderStatuses[doc.id] = st;
+        }
+        _buyerOrdersInitialized = true;
+        return;
+      }
+
+      for (final change in snap.docChanges) {
+        if (change.type != DocumentChangeType.modified) continue;
+        final data = change.doc.data();
+        if (data == null) continue;
+        final newStatus = (data['status'] ?? '').toString();
+        final oldStatus = _knownBuyerOrderStatuses[change.doc.id];
+        _knownBuyerOrderStatuses[change.doc.id] = newStatus;
+        if (oldStatus == null || oldStatus == newStatus || newStatus.isEmpty) {
+          continue;
+        }
+
+        final storeName = (data['storeName'] ??
+                data['restaurantName'] ??
+                'Pazarcık Esnafı')
+            .toString();
+        final title = _buyerStatusTitle(newStatus);
+        final body = '$storeName: ${_buyerStatusBody(newStatus)}';
+
+        // 1. Sesli uyarı çal (Web + Mobil)
+        OrderSoundAlert.playBuyerUpdateChime();
+
+        // 2. Web'de masaüstü/tarayıcı bildirimi, Mobilde sesli yerel bildirim
+        if (kIsWeb) {
+          OrderSoundAlert.showBrowserNotification(title, body);
+        } else {
+          showOrderAlertLocal(
+            title: title,
+            body: body,
+            isSellerOrder: false,
+            payload: jsonEncode({
+              'type': 'order_status',
+              'orderId': change.doc.id,
+              'status': newStatus,
+            }),
+          );
+        }
+
+        // 3. Ekranda canlı üst snackbar uyarısı göster
+        final ctx = navigatorKey?.currentContext;
+        if (ctx != null && ctx.mounted) {
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+            SnackBar(
+              content: Row(
+                children: [
+                  const Icon(CupertinoIcons.bell_fill,
+                      color: Colors.white, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w900, fontSize: 13)),
+                        Text(body, style: const TextStyle(fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              backgroundColor: const Color(0xFF059669),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 5),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+            ),
+          );
+        }
+      }
+    }, onError: (e) {
+      debugPrint('Alıcı sipariş dinleyici uyarısı: $e');
+    });
+  }
+
+  String _buyerStatusTitle(String status) {
+    switch (status) {
+      case 'Sipariş Onaylandı':
+        return '✅ Siparişiniz Onaylandı!';
+      case 'Hazırlanıyor':
+        return '👨‍🍳 Siparişiniz Hazırlanıyor!';
+      case 'Yolda':
+        return '🛵 Kurye Yola Çıktı!';
+      case 'Kapıda':
+        return '🔔 Kuryeniz Kapıda!';
+      case 'Teslim Edildi':
+        return '🎉 Siparişiniz Teslim Edildi!';
+      case 'İptal Edildi':
+        return '❌ Sipariş İptal Edildi';
+      default:
+        return '🔔 Sipariş Durumu Güncellendi';
+    }
+  }
+
+  String _buyerStatusBody(String status) {
+    switch (status) {
+      case 'Sipariş Onaylandı':
+        return 'Siparişiniz onaylandı ve hemen hazırlanmaya başlanıyor.';
+      case 'Hazırlanıyor':
+        return 'Ürünleriniz özenle hazırlanıyor.';
+      case 'Yolda':
+        return 'Siparişiniz kuryeye teslim edildi, kapınıza geliyor.';
+      case 'Kapıda':
+        return 'Kuryeniz adresinize ulaştı, lütfen teslim alınız.';
+      case 'Teslim Edildi':
+        return 'Siparişiniz teslim edildi. İyi günlerde kullanın!';
+      case 'İptal Edildi':
+        return 'Siparişiniz iptal edildi.';
+      default:
+        return 'Güncel durum: $status';
+    }
+  }
+
+  /// Hem satıcı hem alıcı için anında sesli yerel bildirim gösterir.
+  Future<void> showOrderAlertLocal({
+    required String title,
+    required String body,
+    required bool isSellerOrder,
+    String? payload,
+  }) async {
+    if (kIsWeb) {
+      OrderSoundAlert.showBrowserNotification(title, body);
+      return;
+    }
+    try {
+      final ch = isSellerOrder ? sellerOrderChannel : customerOrderChannel;
+      await _localNotifications.show(
+        DateTime.now().millisecondsSinceEpoch % 100000,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            ch.id,
+            ch.name,
+            channelDescription: ch.description,
+            importance: Importance.max,
+            priority: Priority.max,
+            playSound: true,
+            enableVibration: true,
+            icon: '@mipmap/ic_launcher',
+            color: isSellerOrder
+                ? const Color(0xFFFF6B00)
+                : const Color(0xFF059669),
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
+            presentBadge: true,
+          ),
+        ),
+        payload: payload,
+      );
+    } catch (e) {
+      debugPrint('Yerel bildirim gösterim hatası: $e');
     }
   }
 
@@ -175,17 +404,27 @@ class NotificationService {
     String type = data['type'] ?? 'default';
     AndroidNotificationChannel targetChannel = mainChannel;
 
-    if (type == 'new_order' || type == 'order') {
+    if (type == 'new_order' || type == 'order' || type == 'market_order') {
       targetChannel = sellerOrderChannel;
+      OrderSoundAlert.playNewOrderBell();
       debugPrint("Esnafa yeni sipariş bildirimi tetiklendi.");
     } else if (type == 'order_status' || type == 'order_update') {
       targetChannel = customerOrderChannel;
+      OrderSoundAlert.playBuyerUpdateChime();
     } else if (type == 'namaz') {
       targetChannel = namazChannel;
     } else if (type == 'earthquake') {
       targetChannel = earthquakeChannel;
     } else if (type == 'job' || type == 'job_posting' || type == 'is_ilani') {
       targetChannel = jobChannel;
+    }
+
+    if (kIsWeb) {
+      OrderSoundAlert.showBrowserNotification(
+        notification?.title ?? data['title']?.toString() ?? 'Pazarcık Portal',
+        notification?.body ?? data['body']?.toString() ?? '',
+      );
+      return;
     }
 
     BigPictureStyleInformation? bigPictureStyle;
@@ -360,16 +599,13 @@ class NotificationService {
     }
 
     try {
-      await FirebaseMessaging.instance.subscribeToTopic("customer_${user.uid}");
+      await _safeSubscribeTopic("customer_${user.uid}");
 
       final userDoc = await FirebaseFirestore.instance
           .collection('customers')
           .doc(user.uid)
           .get();
 
-      // Doküman henüz oluşmamışsa (örn. kayıt akışı henüz tamamlanmadan
-      // token güncellemesi tetiklendiyse) burada da yazmayı atlıyoruz;
-      // aksi halde aynı PERMISSION_DENIED senaryosuna düşeriz.
       if (!userDoc.exists) {
         debugPrint(
             "customers/${user.uid} henüz oluşmamış, FCM token kaydı atlandı.");
@@ -378,13 +614,14 @@ class NotificationService {
 
       final role = (userDoc.data()?['role'] ?? '').toString();
       if (role == 'satici' || role == 'seller' || role == 'kurumsal_satici') {
-        await FirebaseMessaging.instance.subscribeToTopic("seller_${user.uid}");
+        await _safeSubscribeTopic("seller_${user.uid}");
         await FirebaseFirestore.instance
             .collection('sellers')
             .doc(user.uid)
             .set({
           'sellerNotificationEnabled': true,
           'fcmToken': token,
+          'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       }
 
@@ -396,42 +633,96 @@ class NotificationService {
         'lastActive': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
-      // Bu islem arka planda calisiyor; basarisiz olsa bile uygulama
-      // acilisini ya da kullanici akisini bloklamamali.
       debugPrint("FCM token Firestore güncelleme hatası: $e");
     }
   }
 
-  // --- ESNAF BİLDİRİMİNİ KALICI OLARAK AÇ ---
-  Future<void> subscribeAsSeller(String sellerId) async {
+  // --- ESNAF / MARKET BİLDİRİMİNİ KALICI OLARAK AÇ ---
+  Future<bool> subscribeAsSeller(String sellerId, {String? marketId}) async {
     try {
-      await FirebaseMessaging.instance.subscribeToTopic("seller_$sellerId");
+      OrderSoundAlert.unlockAudio();
 
-      // 🔥 DÜZELTME: Esnaf bilgisi 'customers' değil 'sellers' koleksiyonundadır!
-      await FirebaseFirestore.instance.collection('sellers').doc(sellerId).set(
-          {
+      if (kIsWeb) {
+        await OrderSoundAlert.requestBrowserNotificationPermission();
+      } else {
+        final settings = await FirebaseMessaging.instance.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+        if (settings.authorizationStatus == AuthorizationStatus.denied) {
+          return false;
+        }
+      }
+
+      await _safeSubscribeTopic("seller_$sellerId");
+
+      String? token;
+      try {
+        token = await FirebaseMessaging.instance.getToken();
+      } catch (_) {}
+
+      await FirebaseFirestore.instance.collection('sellers').doc(sellerId).set({
+        'sellerNotificationEnabled': true,
+        if (token != null && token.isNotEmpty) 'fcmToken': token,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      if (token != null && token.isNotEmpty) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('customers')
+              .doc(sellerId)
+              .set({
+            'fcmToken': token,
+            'lastActive': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (_) {}
+      }
+
+      if (marketId != null && marketId.isNotEmpty) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('markets')
+              .doc(marketId)
+              .set({
             'sellerNotificationEnabled': true,
-          },
-          SetOptions(
-              merge:
-                  true)); // Belge yoksa oluşturması için set(merge:true) kullanıldı
+            if (token != null && token.isNotEmpty) 'fcmToken': token,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (_) {}
+      }
 
       debugPrint(
-          "🚀 Esnaf cihazı kalıcı olarak seller_$sellerId konusuna abone oldu.");
+          "🚀 Esnaf/Market cihazı kalıcı olarak seller_$sellerId bildirimlerine bağlandı.");
+      return true;
     } catch (e) {
       debugPrint("Abonelik hatası: $e");
+      return false;
     }
   }
 
   // --- ESNAF BİLDİRİMİNİ KALICI OLARAK KAPAT ---
-  Future<void> unsubscribeAsSeller(String sellerId) async {
+  Future<void> unsubscribeAsSeller(String sellerId, {String? marketId}) async {
     try {
-      await FirebaseMessaging.instance.unsubscribeFromTopic("seller_$sellerId");
+      await _safeUnsubscribeTopic("seller_$sellerId");
 
-      // 🔥 DÜZELTME: Esnaf bilgisi 'customers' değil 'sellers' koleksiyonundadır!
       await FirebaseFirestore.instance.collection('sellers').doc(sellerId).set({
         'sellerNotificationEnabled': false,
+        'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+
+      if (marketId != null && marketId.isNotEmpty) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('markets')
+              .doc(marketId)
+              .set({
+            'sellerNotificationEnabled': false,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (_) {}
+      }
 
       debugPrint("🛑 Esnaf cihazı seller_$sellerId konusundan ayrıldı.");
     } catch (e) {

@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 
 // 🔥 BİLDİRİM SERVİSİNİ İÇERİ AKTAR
 import 'package:pazarcik_portal/services/notification_service.dart';
+import 'package:pazarcik_portal/widgets/seller_notification_banner.dart';
 
 // Sayfa importlarını buraya eklediğinden emin ol
 import 'dashboard_screens/account_balance.dart';
@@ -527,19 +528,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
 
-                // 🔥 YENİ EKLENDİ: ŞIK BİLDİRİM AÇ/KAPAT ANAHTARI
+                // 🔔 CANLI SESLİ SİPARİŞ BİLDİRİM ÇUBUĞU + OTOMATİK POP-UP + ZİL TESTİ
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: SellerNotificationBanner(
+                      sellerUid: currentUserId,
+                      onOpenOrdersTap: () => Navigator.push(
+                        context,
+                        CupertinoPageRoute(builder: (_) => const OrdersScreen()),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // 🔥 ŞIK BİLDİRİM AÇ/KAPAT ANAHTARI
                 SliverPadding(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 5),
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
                   sliver: SliverToBoxAdapter(
                     child: Container(
                       decoration: BoxDecoration(
                           color: Colors.white,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(22),
                           boxShadow: [
                             BoxShadow(
-                                color: Colors.black.withOpacity(0.03),
-                                blurRadius: 10,
+                                color: Colors.black.withOpacity(0.035),
+                                blurRadius: 16,
                                 offset: const Offset(0, 5))
                           ]),
                       child: ListTile(
@@ -548,8 +563,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           height: 40,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: trendyolOrange.withOpacity(0.15),
-                              shape: BoxShape.circle,
+                              color: trendyolOrange.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(13),
                             ),
                             child: const Icon(CupertinoIcons.bell_fill,
                                 color: trendyolOrange, size: 20),
@@ -558,7 +573,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         title: Text(
                           "Yeni Sipariş Bildirimleri",
                           style: GoogleFonts.inter(
-                              fontWeight: FontWeight.bold, fontSize: 14),
+                              fontWeight: FontWeight.w800, fontSize: 14),
                         ),
                         subtitle: Text(
                           "Zil sesini açıp kapatın",
@@ -567,22 +582,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         trailing: CupertinoSwitch(
                           value: isNotificationEnabled,
-                          activeColor: Colors.green,
+                          activeColor: const Color(0xFF34C759),
                           onChanged: _toggleNotification,
                         ),
                       ),
                     ),
                   ),
                 ),
-
-                if (!isNotificationEnabled)
-                  SliverPadding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    sliver: SliverToBoxAdapter(
-                      child: _buildNotificationWarningCard(),
-                    ),
-                  ),
 
                 // Özet Kartı (Ciro & Sipariş)
                 SliverPadding(
