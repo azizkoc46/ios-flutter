@@ -568,6 +568,83 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
     final phone = _toE164(raw);
 
+    // ── 0. SUNUCU ÖN KONTROLÜ: Numara zaten bu hesapta veya başka hesapta kayıtlı mı? ──
+    try {
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (widget.verifyOnly && currentUser != null && !currentUser.isAnonymous) {
+        final token = await currentUser.getIdToken();
+        final preResp = await http
+            .post(
+              Uri.parse(
+                  'https://us-central1-pazarcik-portal-7faf2.cloudfunctions.net/precheckPhoneForVerification'),
+              headers: {
+                'Content-Type': 'application/json',
+                if (token != null) 'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode({
+                'data': {'phone': phone}
+              }),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        if (preResp.statusCode >= 200 && preResp.statusCode < 300) {
+          final decoded = jsonDecode(preResp.body);
+          final res = (decoded is Map ? decoded['result'] : null);
+          if (res is Map) {
+            final st = (res['status'] ?? '').toString();
+            if (st == 'already_verified_on_self') {
+              // Zaten kendi hesabında doğrulanmış! SMS göndermeye gerek bile yok!
+              if (name.isNotEmpty) {
+                try {
+                  await currentUser.updateDisplayName(name);
+                  await FirebaseFirestore.instance
+                      .collection('customers')
+                      .doc(currentUser.uid)
+                      .set({
+                    'fullname': name,
+                    'fullName': name,
+                    'name': name,
+                  }, SetOptions(merge: true));
+                } catch (_) {}
+              }
+              if (!mounted) return;
+              setState(() {
+                _sending = false;
+                _verifying = false;
+              });
+              _showSuccess(
+                  'Bu telefon numarası ($phone) zaten hesabınızda doğrulanmış durumda! Profiliniz güncellendi. 🎉');
+              return;
+            } else if (st == 'used_by_other_account') {
+              final masked = (res['maskedEmail'] ?? '').toString();
+              final ownerHint = masked.isNotEmpty
+                  ? ' ($masked e-postalı hesapta)'
+                  : ' (farklı bir Pazarcık Portal oturumunda)';
+              await _logSmsFailureDiagnostic(
+                stage: 'precheck_duplicate_phone',
+                errorCode: 'credential-already-in-use',
+                rawMessage:
+                    'Telefon numarası zaten başka bir Firebase Auth hesabına bağlı$ownerHint.',
+                attemptedE164: phone,
+              );
+              if (!mounted) return;
+              setState(() {
+                _sending = false;
+                _verifying = false;
+                _reportCooldownSeconds = 0;
+                _errorMsg =
+                    'Bu telefon numarası ($phone) daha önce başka bir hesapta$ownerHint kullanılmış ve doğrulanmış!\n\n'
+                    '• O hesabınızla giriş yapabilir, farklı bir numara girebilir veya bu numarayı mevcut hesabınıza tanımlatmak için aşağıdaki "Yöneticiye Bildir" butonuna basabilirsiniz.';
+              });
+              return;
+            }
+          }
+        }
+      }
+    } catch (preErr) {
+      debugPrint('Ön kontrol bilgi uyarısı (SMS akışına devam ediliyor): $preErr');
+    }
+
     try {
       await FirebaseAuth.instance.setLanguageCode('tr');
     } catch (_) {}
@@ -906,52 +983,64 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
   }
 
   String _humanizeError(FirebaseAuthException e) {
-    final msg = (e.message ?? '').toLowerCase();
+    final rawMsg = (e.message ?? '').trim();
+    final msg = rawMsg.toLowerCase();
     final code = e.code.toLowerCase();
-    if (code.contains('39') || msg.contains('39')) {
-      return 'SMS servisi operatör yoğunluğu nedeniyle kod gönderemedi.\n'
-          'Aşağıdaki "Yöneticiye Bildir" butonuna dokunarak hesabınızı hemen onaylatabilirsiniz.';
-    }
+    final techSuffix = '\n[Teknik Kod: ${e.code}]';
+
+    // ÖNCE standart Firebase hata kodlarını kontrol et (içinde tesadüfen '39' geçen mesajlar yanlış yakalanmasın!)
     switch (e.code) {
       case 'invalid-phone-number':
-        return 'Geçersiz telefon numarası formatı.';
+        return 'Geçersiz telefon numarası formatı.$techSuffix';
       case 'too-many-requests':
-        return 'Çok fazla deneme yapıldı. Lütfen birkaç dakika bekleyin veya yöneticiye bildirin.';
+        return 'Bu numara veya cihazdan kısa sürede çok fazla SMS denemesi yapıldı. Lütfen biraz bekleyin veya yöneticiye bildirin.$techSuffix';
       case 'invalid-verification-code':
-        return 'Girdiğiniz kod yanlış. Tekrar deneyin.';
+        return 'Girdiğiniz 6 haneli kod yanlış. Tekrar kontrol edin.$techSuffix';
       case 'session-expired':
-        return 'Kodun süresi doldu. Lütfen yeni kod isteyin.';
+        return 'Kodun süresi doldu. Lütfen yeni kod isteyin.$techSuffix';
       case 'credential-already-in-use':
       case 'account-exists-with-different-credential':
         return 'Bu telefon numarası daha önce başka bir Pazarcık Portal hesabında kullanılmış.\n'
-            'Aşağıdaki "Yöneticiye Bildir" butonuna dokunarak numaranızı bu hesabınıza hemen tanımlatabilirsiniz.';
+            'Aşağıdaki "Yöneticiye Bildir" butonuna dokunarak numaranızı bu hesabınıza hemen tanımlatabilirsiniz.$techSuffix';
       case 'provider-already-linked':
-        return 'Bu hesaba zaten bir telefon numarası bağlı.';
+        return 'Bu hesaba zaten doğrulanmış bir telefon numarası bağlı.$techSuffix';
       case 'invalid-app-credential':
       case 'app-not-authorized':
       case 'missing-app-credential':
       case 'missing-client-identifier':
-        return 'Cihaz güvenlik doğrulaması tamamlanamadı (${e.code}).\n'
-            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.';
+        return 'Cihaz güvenlik doğrulaması tamamlanamadı.\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.$techSuffix';
       case 'sms-region-not-allowed':
       case 'operation-not-allowed':
-        return 'Seçilen ülke kodu (${_selectedCountry.dialCode}) için SMS gönderimi şu an kısıtlı.\n'
-            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.';
+        return 'Seçilen ülke kodu (${_selectedCountry.dialCode}) için SMS gönderimi kısıtlı.\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.$techSuffix';
       case 'unauthorized-domain':
-        return 'Tarayıcı alan adı doğrulaması başarısız (unauthorized-domain). Lütfen yöneticiye bildirin.';
+        return 'Bu web alan adı Firebase Authorized Domains listesinde tanımlı değil.$techSuffix';
       case 'captcha-check-failed':
       case 'web-context-cancelled':
-        return 'Güvenlik (reCAPTCHA) doğrulaması iptal edildi veya uygulama içi tarayıcı tarafından engellendi. Harici tarayıcıda (Safari/Chrome) deneyin veya yöneticiye bildirin.';
+        return 'Güvenlik (reCAPTCHA) doğrulaması iptal edildi veya uygulama içi tarayıcı tarafından engellendi. Safari/Chrome\'da deneyin veya yöneticiye bildirin.$techSuffix';
       case 'quota-exceeded':
-        return 'SMS kotası aşıldı.\n'
-            'Aşağıdaki "Yöneticiye Bildir" butonundan manuel onay isteyin.';
-      case 'internal-error':
-        return 'SMS servisinde geçici bir yoğunluk oluştu. Lütfen tekrar deneyin.';
+      case 'billing-not-enabled':
+        return 'Günlük SMS kotası doldu.\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.$techSuffix';
       case 'network-request-failed':
-        return 'İnternet bağlantısı yok. Lütfen bağlantınızı kontrol edin.';
-      default:
-        return 'İşlem tamamlanamadı (${e.code}). Lütfen tekrar deneyin veya yöneticiye bildirin.';
+        return 'İnternet bağlantısı yok. Lütfen bağlantınızı kontrol edin.$techSuffix';
     }
+
+    // Yalnızca gerçekten Google Identity Platform Error Code 39 döndüğünde eşleşir
+    final isRealCode39 = code == 'error-code:-39' ||
+        code == 'auth/error-code:-39' ||
+        RegExp(r'error[\s_-]*code[:\s_-]*-?39\b').hasMatch('$code $msg');
+    if (isRealCode39) {
+      return 'Google SMS Güvenlik Koruması (Code 39): Bu telefon numarasına veya ağa kısa sürede birden fazla deneme yapıldığı ya da operatör filtresi devreye girdiği için geçici kısıtlama uygulandı.\n'
+          'Aşağıdaki "Yöneticiye Bildir" butonuna dokunarak hesabınızı beklemeden onaylatabilirsiniz.$techSuffix';
+    }
+
+    if (e.code == 'internal-error') {
+      return 'SMS servisinde geçici hata oluştu${rawMsg.isNotEmpty ? " ($rawMsg)" : ""}.$techSuffix';
+    }
+
+    return 'İşlem tamamlanamadı${rawMsg.isNotEmpty ? ": $rawMsg" : ""}. Lütfen tekrar deneyin veya yöneticiye bildirin.$techSuffix';
   }
 
   void _showSuccess(String msg) {

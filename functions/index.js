@@ -199,7 +199,7 @@ exports.adminListUsers = onCall({timeoutSeconds: 120, memory: "512MiB"}, async (
 // Kullanıcı telefon ve profil (isim/soyisim) bilgilerini güvenle kaydeder.
 // GÜVENLİK: `phoneVerified: true` bayrağı YALNIZCA Firebase Auth üzerinde gerçek SMS
 // doğrulaması tamamlanmış (authUser.phoneNumber dolu) hesaplara verilir.
-exports.savePhoneAndProfile = onCall(async (request) => {
+exports.savePhoneAndProfile = onCall({cors: true}, async (request) => {
   if (!request.auth || !request.auth.uid) {
     throw new HttpsError("unauthenticated", "Oturum açmanız gerekiyor.");
   }
@@ -1738,3 +1738,67 @@ exports.syncMarketLifecycleToProducts = onDocumentWritten(
       });
     },
 );
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 📱 SMS ÖNCESİ TELEFON NUMARASI DURUM & ÇAKIŞMA ÖN KONTROLÜ
+// 1) Numara zaten kullanıcının kendi Firebase Auth hesabında doğrulanmışsa SMS
+//    harcamadan anında Firestore `phoneVerified: true` eşitler.
+// 2) Numara başka bir Firebase Auth hesabına kayıtlıysa maskeli bilgi döndürür.
+// ═════════════════════════════════════════════════════════════════════════════
+function maskEmail(email) {
+  const s = String(email || "").trim();
+  if (!s.includes("@")) return "";
+  const [local, domain] = s.split("@");
+  const head = local.slice(0, Math.min(2, local.length));
+  return `${head}***@${domain}`;
+}
+
+exports.precheckPhoneForVerification = onCall({cors: true}, async (request) => {
+  if (!request.auth || !request.auth.uid) {
+    throw new HttpsError("unauthenticated", "Oturum açmanız gerekiyor.");
+  }
+  const uid = request.auth.uid;
+  const phone = String((request.data || {}).phone || "").trim();
+  if (!phone.startsWith("+") || phone.length < 8) {
+    throw new HttpsError("invalid-argument", "Geçersiz E.164 telefon numarası.");
+  }
+
+  const me = await admin.auth().getUser(uid);
+  if (me.phoneNumber && me.phoneNumber === phone) {
+    // Zaten kullanıcının kendi hesabında SMS ile doğrulanmış!
+    await db.collection("customers").doc(uid).set({
+      phone,
+      phoneNumber: phone,
+      phoneVerified: true,
+      isPhoneVerified: true,
+      phoneVerifiedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, {merge: true});
+    return {
+      status: "already_verified_on_self",
+      phone,
+    };
+  }
+
+  try {
+    const existingOwner = await admin.auth().getUserByPhoneNumber(phone);
+    if (existingOwner && existingOwner.uid !== uid) {
+      const masked = maskEmail(existingOwner.email);
+      const providers = (existingOwner.providerData || []).map((p) => p.providerId);
+      return {
+        status: "used_by_other_account",
+        maskedEmail: masked,
+        providers,
+      };
+    }
+  } catch (err) {
+    if (!err || err.code !== "auth/user-not-found") {
+      logger.warn("precheckPhoneForVerification lookup warning", {phone, code: err && err.code});
+    }
+  }
+
+  return {
+    status: "available",
+    currentAccountPhone: me.phoneNumber || "",
+  };
+});
