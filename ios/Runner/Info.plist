@@ -38,6 +38,7 @@
 				<key>CFBundleURLSchemes</key>
 				<array>
 					<string>app-1-615903758381-ios-a322c27d2aa31b3ab610a4</string>
+					<string>com.pp.pazarckportal.pazarckportal</string>
 				</array>
 			</dict>
 		</array>

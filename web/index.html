@@ -159,6 +159,14 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
 
+    /* 🔐 Firebase Phone Auth Google reCAPTCHA doğrulama penceresi her zaman Flutter katmanının üstünde ve tıklanabilir olsun */
+    .grecaptcha-badge,
+    iframe[src*="recaptcha"],
+    div[style*="z-index: 2000000000"] {
+      z-index: 2147483647 !important;
+      pointer-events: auto !important;
+    }
+
     /* 🌟 ANİMASYONLU & ÇİZİMLİ ULTRA HIZLI AÇILIŞ SİSTEMİ */
     #splash {
       position: fixed;

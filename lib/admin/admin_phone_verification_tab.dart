@@ -35,10 +35,51 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
 
   final Map<String, String> _filters = const {
     'pending': 'Bekleyenler',
+    'diagnostics': '🔬 Canlı SMS Hataları',
     'approved': 'Onaylananlar',
     'rejected': 'Reddedilenler',
     'all': 'Tümü',
   };
+
+  Future<void> _approveFromDiagnostic(
+      String diagId, String uid, String phone) async {
+    if (uid.isEmpty || phone.isEmpty) {
+      _snack('Kullanıcı ID veya telefon numarası eksik.', Colors.red);
+      return;
+    }
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(
+        FirebaseFirestore.instance.collection('sms_diagnostics').doc(diagId),
+        {
+          'resolved': true,
+          'resolvedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+      batch.set(
+        FirebaseFirestore.instance.collection(_usersCol).doc(uid),
+        {
+          'phoneVerified': true,
+          'isPhoneVerified': true,
+          'phone': phone,
+          'phoneNumber': phone,
+          'phoneVerifiedAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+      await batch.commit();
+      _snack('$phone manuel onaylandı ✅', Colors.green);
+      await _sendUserNotification(
+        uid: uid,
+        title: 'Telefon Numaranız Onaylandı ✅',
+        body: 'Hesabınızdaki $phone numarası yönetici tarafından doğrulandı.',
+      );
+    } catch (e) {
+      _snack('Onaylama hatası: $e', Colors.red);
+    }
+  }
 
   // ── Onayla ────────────────────────────────────────────────────────────────
   Future<void> _approve(String docId, String uid, String phone) async {
@@ -413,6 +454,7 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
                       final selected = _filter == e.key;
                       final countBadge = switch (e.key) {
                         'pending' => pendingCount,
+                        'diagnostics' => -1,
                         'approved' => approvedCount,
                         'rejected' => rejectedCount,
                         _ => allDocs.length,
@@ -452,24 +494,26 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
                                           : Colors.black87,
                                       fontWeight: FontWeight.w800,
                                       fontSize: 12)),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 1),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? Colors.white.withOpacity(0.25)
-                                      : Colors.grey.shade200,
-                                  borderRadius: BorderRadius.circular(99),
+                              if (countBadge >= 0) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: selected
+                                        ? Colors.white.withOpacity(0.25)
+                                        : Colors.grey.shade200,
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text('$countBadge',
+                                      style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w900,
+                                          color: selected
+                                              ? Colors.white
+                                              : Colors.black54)),
                                 ),
-                                child: Text('$countBadge',
-                                    style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w900,
-                                        color: selected
-                                            ? Colors.white
-                                            : Colors.black54)),
-                              ),
+                              ],
                             ],
                           ),
                         ),
@@ -481,7 +525,9 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
 
               // ── Liste ──
               Expanded(
-                child: docs.isEmpty
+                child: _filter == 'diagnostics'
+                    ? _buildDiagnosticsList()
+                    : docs.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -577,6 +623,236 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
           ]),
         ]),
       ),
+    );
+  }
+
+  String _explainDiagnosticCode(String code) {
+    final c = code.toLowerCase();
+    if (c.contains('sms-region-not-allowed') || c.contains('operation-not-allowed')) {
+      return 'Firebase Console -> Authentication -> Settings -> SMS Region Policy sadece Türkiye\'ye izinli veya ülke engelli.';
+    }
+    if (c.contains('missing-client-identifier') ||
+        c.contains('invalid-app-credential') ||
+        c.contains('app-not-authorized') ||
+        c.contains('missing-app-credential')) {
+      return 'iOS APNs (.p8 / URL Scheme) veya Android Play Store SHA-1 & SHA-256 sertifikası Firebase ile eşleşmedi.';
+    }
+    if (c.contains('credential-already-in-use') ||
+        c.contains('account-exists-with-different-credential')) {
+      return 'Bu telefon numarası daha önce farklı bir hesapta/oturumda doğrulanmış.';
+    }
+    if (c.contains('too-many-requests') || c.contains('quota-exceeded') || c.contains('39')) {
+      return 'Firebase SMS saatlik hız sınırı / Fraud Defense veya günlük kota engeli.';
+    }
+    if (c.contains('captcha-check-failed') || c.contains('web-context-cancelled')) {
+      return 'Kullanıcı reCAPTCHA doğrulamasını kapattı veya Instagram/WhatsApp uygulama içi tarayıcı engelledi.';
+    }
+    if (c.contains('unauthorized-domain')) {
+      return 'Girilen web alan adı Firebase Auth -> Settings -> Authorized domains listesinde yok.';
+    }
+    if (c.contains('timeout')) {
+      return '75 sn içinde reCAPTCHA/APNs yanıtı dönmedi (eski iOS sürümü veya zayıf bağlantı).';
+    }
+    if (c.contains('invalid-phone-number')) {
+      return 'Geçersiz numara formatı girildi.';
+    }
+    return 'Ham Firebase hata mesajını aşağıdan inceleyin.';
+  }
+
+  Widget _buildDiagnosticsList() {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('sms_diagnostics')
+          .limit(200)
+          .snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(child: Text('Teşhis kayıtları okunamadı: ${snap.error}'));
+        }
+        if (!snap.hasData) {
+          return const Center(child: CupertinoActivityIndicator());
+        }
+        var items = snap.data!.docs.toList();
+        if (_search.isNotEmpty) {
+          items = items.where((doc) {
+            final d = doc.data() as Map<String, dynamic>;
+            final hay =
+                '${d['fullName'] ?? ''} ${d['phoneNumber'] ?? ''} ${d['rawInput'] ?? ''} ${d['email'] ?? ''} ${d['errorCode'] ?? ''} ${d['rawErrorMessage'] ?? ''} ${d['device'] ?? ''}'
+                    .toLowerCase();
+            return hay.contains(_search);
+          }).toList();
+        }
+        items.sort((a, b) {
+          final ad = (a.data() as Map<String, dynamic>)['createdAt'];
+          final bd = (b.data() as Map<String, dynamic>)['createdAt'];
+          final at = ad is Timestamp
+              ? ad.toDate()
+              : DateTime.fromMillisecondsSinceEpoch(0);
+          final bt = bd is Timestamp
+              ? bd.toDate()
+              : DateTime.fromMillisecondsSinceEpoch(0);
+          return bt.compareTo(at);
+        });
+
+        if (items.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Henüz otomatik yakalanan SMS hatası yok.\nBundan sonra SMS alamayan her kullanıcının cihazı ve tam Firebase hata kodu otomatik olarak buraya düşecektir.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.black54, fontWeight: FontWeight.w600),
+              ),
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 90),
+          itemCount: items.length,
+          itemBuilder: (context, i) {
+            final doc = items[i];
+            final d = doc.data() as Map<String, dynamic>;
+            final name = (d['fullName'] ?? 'İsimsiz').toString();
+            final phone = (d['phoneNumber'] ?? '-').toString();
+            final rawInput = (d['rawInput'] ?? '').toString();
+            final email = (d['email'] ?? '').toString();
+            final uid = (d['uid'] ?? '').toString();
+            final device = (d['device'] ?? '-').toString();
+            final country = (d['country'] ?? '').toString();
+            final code = (d['errorCode'] ?? 'unknown').toString();
+            final rawMsg = (d['rawErrorMessage'] ?? '').toString();
+            final stage = (d['stage'] ?? '').toString();
+            final resolved = d['resolved'] == true;
+            final ts = d['createdAt'];
+            final dt = ts is Timestamp ? ts.toDate() : null;
+            final dateStr = dt != null
+                ? '${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}'
+                : '';
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: resolved
+                      ? Colors.green.withOpacity(0.35)
+                      : Colors.redAccent.withOpacity(0.4),
+                  width: 1.4,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        resolved
+                            ? CupertinoIcons.checkmark_seal_fill
+                            : CupertinoIcons.ant_circle_fill,
+                        color: resolved ? Colors.green : Colors.redAccent,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '$name • $phone',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w900, fontSize: 14.5),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.blueGrey.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          device,
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Hata Kodu: $code ($stage) ${dateStr.isNotEmpty ? "• $dateStr" : ""}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFDC2626),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '💡 Teşhis: ${_explainDiagnosticCode(code)}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF9A3412),
+                          ),
+                        ),
+                        if (rawMsg.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Detay: $rawMsg',
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.black54),
+                          ),
+                        ],
+                        if (rawInput.isNotEmpty || email.isNotEmpty || country.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Girdiği: "$rawInput" • $country ${email.isNotEmpty ? "• $email" : ""}',
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.black87),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (!resolved && uid.isNotEmpty && phone.startsWith('+')) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () =>
+                            _approveFromDiagnostic(doc.id, uid, phone),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF10B981),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        icon: const Icon(CupertinoIcons.checkmark_shield_fill,
+                            size: 16),
+                        label: const Text('Bu Numarayı Manuel Onayla',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 12.5)),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -791,6 +1067,13 @@ class _RequestCard extends StatelessWidget {
                     if (uid.isNotEmpty)
                       _row('Kullanıcı ID', uid.length > 14 ? '${uid.substring(0, 14)}...' : uid),
                     if (email.isNotEmpty) _row('E-posta', email),
+                    if ((data['device'] ?? '').toString().isNotEmpty)
+                      _row('Cihaz / Platform', data['device'].toString()),
+                    if ((data['rawInput'] ?? '').toString().isNotEmpty)
+                      _row('Girdiği Ham Numara', data['rawInput'].toString()),
+                    if ((data['errorCode'] ?? '').toString().isNotEmpty)
+                      _row('Firebase Hata Kodu', data['errorCode'].toString(),
+                          valueColor: Colors.deepOrange),
                     if (dateStr.isNotEmpty) _row('Talep Tarihi', dateStr),
                     if (adminNote.isNotEmpty)
                       _row('Admin Notu', adminNote, valueColor: Colors.red.shade700),

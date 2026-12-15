@@ -119,6 +119,9 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
   bool _verifying = false;
   bool _codeSent = false;
   String? _errorMsg;
+  String? _lastRawErrorCode;
+  String? _lastRawErrorMessage;
+  ConfirmationResult? _webConfirmationResult;
   String _verificationId = '';
   int? _resendToken;
   int _resendCountdown = 0;
@@ -210,9 +213,12 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
   }
 
   void _onPhoneChanged(String val) {
-    final trimmed = val.trim();
+    var trimmed = val.trim();
+    if (trimmed.startsWith('00') && trimmed.length >= 4) {
+      trimmed = '+${trimmed.substring(2)}';
+    }
     if (trimmed.startsWith('+')) {
-      // Kullanıcı doğrudan uluslararası kod yapıştırdıysa (+49, +33 vb.)
+      // Kullanıcı doğrudan uluslararası kod yapıştırdıysa (+90, +49, +33, 0049 vb.)
       CountryItem? match;
       for (final c in kSupportedCountries) {
         if (trimmed.startsWith(c.dialCode)) {
@@ -225,12 +231,19 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         final found = match;
         setState(() {
           _selectedCountry = found;
-          final national = trimmed.substring(found.dialCode.length).replaceAll(RegExp(r'\D'), '');
+          var national =
+              trimmed.substring(found.dialCode.length).replaceAll(RegExp(r'\D'), '');
+          if (found.dialCode != '+39' && national.startsWith('0')) {
+            national = national.substring(1);
+          }
           _phoneCtrl.text = national;
-          _phoneCtrl.selection = TextSelection.fromPosition(TextPosition(offset: national.length));
+          _phoneCtrl.selection =
+              TextSelection.fromPosition(TextPosition(offset: national.length));
         });
+        return;
       }
     }
+    setState(() {});
   }
 
   @override
@@ -248,50 +261,48 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
   // ── Yardımcılar ───────────────────────────────────────────────────────────
 
-  /// Numarayı tam E.164 standardına dönüştürür (+<ülke_kodu><numara>)
-  String _toE164(String raw) {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
+  /// Numarayı operatörlerin düşürmeyeceği kusursuz E.164 standardına dönüştürür.
+  /// (Örn: 0090 0532... -> +90532..., +49 0151... -> +49151..., +33 06... -> +336...)
+  String _extractCleanNationalDigits(String raw) {
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
     final dialDigits = _selectedCountry.dialCode.replaceAll(RegExp(r'\D'), '');
 
-    if (_selectedCountry.dialCode == '+90') {
-      if (digits.startsWith('90') && digits.length == 12) return '+$digits';
-      if (digits.startsWith('0') && digits.length == 11) {
-        return '+9${digits}';
+    if (digits.startsWith('00$dialDigits')) {
+      digits = digits.substring(2 + dialDigits.length);
+    } else if (_selectedCountry.dialCode == '+90') {
+      if (digits.startsWith('90') && digits.length >= 12) {
+        digits = digits.substring(2);
       }
-      if (digits.length == 10) return '+90$digits';
-      return '+90$digits';
-    } else {
-      // Diğer ülkeler (başında ülke kodu zaten varsa veya 0 ile başlıyorsa temizle)
-      if (digits.startsWith(dialDigits)) {
-        return '+$digits';
-      }
-      var national = digits;
-      if (national.startsWith('0')) {
-        national = national.substring(1);
-      }
-      return '+${dialDigits}$national';
+    } else if (digits.startsWith(dialDigits) &&
+        digits.length >= dialDigits.length + 6) {
+      digits = digits.substring(dialDigits.length);
     }
+
+    // İtalya (+39) hariç tüm ülkelerde ülke kodundan sonra gelen gövde sıfırını (0) kaldır
+    if (_selectedCountry.dialCode != '+39') {
+      while (digits.startsWith('0')) {
+        digits = digits.substring(1);
+      }
+    }
+    return digits;
+  }
+
+  String _toE164(String raw) {
+    final national = _extractCleanNationalDigits(raw);
+    final dialDigits = _selectedCountry.dialCode.replaceAll(RegExp(r'\D'), '');
+    return '+$dialDigits$national';
   }
 
   bool _isValidPhone(String raw) {
-    final digits = raw.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return false;
+    final national = _extractCleanNationalDigits(raw);
+    if (national.isEmpty) return false;
 
     if (_selectedCountry.dialCode == '+90') {
-      final normalized = digits.startsWith('0')
-          ? digits.substring(1)
-          : digits.startsWith('90')
-              ? digits.substring(2)
-              : digits;
-      return RegExp(r'^5[0-9]{9}$').hasMatch(normalized);
+      return RegExp(r'^5[0-9]{9}$').hasMatch(national);
     } else {
-      // Uluslararası: yerel numara en az 5, en fazla 14 basamak; toplam 7-15 hane
       final dialDigits = _selectedCountry.dialCode.replaceAll(RegExp(r'\D'), '');
-      final cleanLocal = digits.startsWith('0') ? digits.substring(1) : digits;
-      final totalLen = digits.startsWith(dialDigits)
-          ? digits.length
-          : dialDigits.length + cleanLocal.length;
-      return totalLen >= 7 && totalLen <= 15;
+      final totalLen = dialDigits.length + national.length;
+      return national.length >= 5 && totalLen >= 7 && totalLen <= 15;
     }
   }
 
@@ -327,7 +338,7 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
   }
 
   void _startReportCooldown() {
-    _reportCooldownSeconds = 60;
+    _reportCooldownSeconds = 20;
     if (mounted) setState(() {});
     _reportCooldownTimer?.cancel();
     _reportCooldownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
@@ -341,6 +352,45 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         setState(() => _reportCooldownSeconds--);
       }
     });
+  }
+
+  /// SMS gönderim / doğrulama hatasını anında otomatik olarak `sms_diagnostics` koleksiyonuna yazar.
+  /// Böylece kullanıcı "Yöneticiye Bildir"e basmasa bile yönetici panelinde tam hata nedeni görünür.
+  Future<void> _logSmsFailureDiagnostic({
+    required String stage,
+    required String errorCode,
+    required String rawMessage,
+    String? attemptedE164,
+  }) async {
+    _lastRawErrorCode = errorCode;
+    _lastRawErrorMessage = rawMessage;
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      final rawInput = _phoneCtrl.text.trim();
+      final e164 = attemptedE164 ??
+          (rawInput.isNotEmpty ? _toE164(rawInput) : (user?.phoneNumber ?? ''));
+      await FirebaseFirestore.instance.collection('sms_diagnostics').add({
+        'uid': user?.uid ?? '',
+        'email': user?.email ?? '',
+        'fullName': _nameCtrl.text.trim().isNotEmpty
+            ? _nameCtrl.text.trim()
+            : (user?.displayName ?? 'İsimsiz Kullanıcı'),
+        'rawInput': rawInput,
+        'phoneNumber': e164,
+        'country':
+            '${_selectedCountry.flag} ${_selectedCountry.name} (${_selectedCountry.dialCode})',
+        'stage': stage,
+        'errorCode': errorCode,
+        'rawErrorMessage': rawMessage,
+        'device': kIsWeb ? 'Web' : defaultTargetPlatform.name,
+        'authProviders':
+            (user?.providerData ?? []).map((p) => p.providerId).toList(),
+        'resolved': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('SMS diagnostic log uyarısı: $e');
+    }
   }
 
   bool get _canReportIssue {
@@ -509,6 +559,9 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
     setState(() {
       _sending = true;
       _errorMsg = null;
+      _lastRawErrorCode = null;
+      _lastRawErrorMessage = null;
+      _webConfirmationResult = null;
       _hasAttemptedSend = true;
     });
     _startReportCooldown();
@@ -519,39 +572,120 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
       await FirebaseAuth.instance.setLanguageCode('tr');
     } catch (_) {}
 
-    bool handled = false;
+    // ── WEB ÖZEL AKIŞ (Native linkWithPhoneNumber / signInWithPhoneNumber) ──
+    if (kIsWeb) {
+      try {
+        final currentUser = FirebaseAuth.instance.currentUser;
+        ConfirmationResult? confirmation;
+        if (widget.verifyOnly &&
+            currentUser != null &&
+            !currentUser.isAnonymous &&
+            !currentUser.providerData.any((p) => p.providerId == 'phone')) {
+          confirmation = await currentUser.linkWithPhoneNumber(phone);
+        } else if (!widget.verifyOnly ||
+            currentUser == null ||
+            currentUser.isAnonymous) {
+          confirmation = await FirebaseAuth.instance.signInWithPhoneNumber(phone);
+        }
+
+        if (confirmation != null) {
+          if (!mounted) return;
+          setState(() {
+            _webConfirmationResult = confirmation;
+            _codeSent = true;
+            _sending = false;
+            _errorMsg = null;
+          });
+          _startResendCountdown();
+          _animCtrl.reset();
+          _animCtrl.forward();
+          FocusScope.of(context).requestFocus(_otpNodes[0]);
+          return;
+        }
+      } on FirebaseAuthException catch (e) {
+        await _logSmsFailureDiagnostic(
+          stage: 'web_send_sms',
+          errorCode: e.code,
+          rawMessage: e.message ?? e.toString(),
+          attemptedE164: phone,
+        );
+        if (!mounted) return;
+        setState(() {
+          _sending = false;
+          _verifying = false;
+          _errorMsg = _humanizeError(e);
+        });
+        return;
+      } catch (e) {
+        await _logSmsFailureDiagnostic(
+          stage: 'web_send_sms_exception',
+          errorCode: 'web-exception',
+          rawMessage: e.toString(),
+          attemptedE164: phone,
+        );
+        if (!mounted) return;
+        setState(() {
+          _sending = false;
+          _verifying = false;
+          _errorMsg =
+              'Web SMS güvenlik kontrolü tamamlanamadı. Instagram/uygulama içi tarayıcıdaysanız lütfen Chrome veya Safari\'de açın ya da yöneticiye bildirin.';
+        });
+        return;
+      }
+    }
+
+    // ── MOBİL (iOS / Android) & YEDEK AKIŞ ──────────────────────────────────
+    // ÖNEMLİ: Zamanlayıcı 75 saniyedir (görsel reCAPTCHA çözümü için yeterli süre)
+    // ve sonradan gelen `codeSent` geri dönüşünü ASLA çöpe atmaz!
+    bool completedOrFailed = false;
     _smsFallbackTimer?.cancel();
-    _smsFallbackTimer = Timer(const Duration(seconds: 25), () async {
-      if (handled || !mounted || _codeSent || !_sending) return;
-      handled = true;
+    _smsFallbackTimer = Timer(const Duration(seconds: 75), () async {
+      if (completedOrFailed || !mounted || _codeSent || !_sending) return;
+      await _logSmsFailureDiagnostic(
+        stage: 'send_sms_timeout_75s',
+        errorCode: 'timeout-75s',
+        rawMessage:
+            'Firebase verifyPhoneNumber 75 saniye içinde codeSent/verificationFailed döndürmedi (reCAPTCHA geri dönüşü veya APNs bekleniyor).',
+        attemptedE164: phone,
+      );
+      if (!mounted || _codeSent) return;
       setState(() {
         _sending = false;
         _verifying = false;
         _errorMsg =
-            'SMS bağlantısı zaman aşımına uğradı. Lütfen tekrar deneyin veya aşağıdaki "Sorunu Yöneticiye Bildir" butonundan manuel onay talep edin.';
+            'SMS doğrulama yanıtı gecikti. Lütfen tekrar deneyin veya aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.';
       });
     });
 
     try {
       await FirebaseAuth.instance.verifyPhoneNumber(
         phoneNumber: phone,
-        forceResendingToken: isResend ? _resendToken : null,
+        forceResendingToken: (!kIsWeb && isResend) ? _resendToken : null,
         timeout: const Duration(seconds: 90),
 
         // ── 1. Otomatik doğrulama (Android) ───────────────────────────────
         verificationCompleted: (PhoneAuthCredential credential) async {
-          if (handled || !mounted) return;
-          handled = true;
+          if (completedOrFailed || !mounted) return;
+          completedOrFailed = true;
           _smsFallbackTimer?.cancel();
-          setState(() => _verifying = true);
+          setState(() {
+            _verifying = true;
+            _errorMsg = null;
+          });
           await _applyCredential(credential);
         },
 
         // ── 2. Hata ───────────────────────────────────────────────────────
         verificationFailed: (FirebaseAuthException e) async {
-          if (handled || !mounted) return;
+          if (completedOrFailed || !mounted) return;
+          completedOrFailed = true;
           _smsFallbackTimer?.cancel();
-          handled = true;
+          await _logSmsFailureDiagnostic(
+            stage: 'send_sms_failed',
+            errorCode: e.code,
+            rawMessage: e.message ?? e.toString(),
+            attemptedE164: phone,
+          );
           if (!mounted) return;
           setState(() {
             _sending = false;
@@ -560,10 +694,10 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
           });
         },
 
-        // ── 3. Kod gönderildi ─────────────────────────────────────────────
+        // ── 3. Kod gönderildi (75 sn sonrasında gelse bile kabul edilir!) ──
         codeSent: (String verificationId, int? resendToken) {
-          if (handled || !mounted) return;
-          handled = true;
+          if (!mounted) return;
+          completedOrFailed = true;
           _smsFallbackTimer?.cancel();
           setState(() {
             _verificationId = verificationId;
@@ -578,15 +712,22 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
           FocusScope.of(context).requestFocus(_otpNodes[0]);
         },
 
-        // ── 4. Timeout ────────────────────────────────────────────────────
+        // ── 4. Auto-retrieval Timeout ─────────────────────────────────────
         codeAutoRetrievalTimeout: (String verificationId) {
           if (!mounted) return;
           _verificationId = verificationId;
         },
       );
     } catch (e) {
-      if (handled || !mounted) return;
+      if (completedOrFailed || !mounted) return;
+      completedOrFailed = true;
       _smsFallbackTimer?.cancel();
+      await _logSmsFailureDiagnostic(
+        stage: 'send_sms_catch',
+        errorCode: e is FirebaseAuthException ? e.code : 'exception',
+        rawMessage: e.toString(),
+        attemptedE164: phone,
+      );
       if (!mounted) return;
       setState(() {
         _sending = false;
@@ -607,6 +748,47 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
       _verifying = true;
       _errorMsg = null;
     });
+
+    // Web ConfirmationResult varsa doğrudan doğrula
+    if (_webConfirmationResult != null) {
+      try {
+        final phone = _toE164(_phoneCtrl.text.trim());
+        final cleanName = _nameCtrl.text.trim();
+        final cred = await _webConfirmationResult!.confirm(_otp);
+        final user = cred.user ?? FirebaseAuth.instance.currentUser;
+        if (user != null) {
+          try {
+            await user.reload();
+            await user.getIdToken(true);
+          } catch (_) {}
+          await _saveVerifiedProfileDirectly(phone, cleanName);
+        }
+      } on FirebaseAuthException catch (e) {
+        await _logSmsFailureDiagnostic(
+          stage: 'web_verify_otp',
+          errorCode: e.code,
+          rawMessage: e.message ?? e.toString(),
+        );
+        if (!mounted) return;
+        setState(() {
+          _verifying = false;
+          _errorMsg = _humanizeError(e);
+        });
+      } catch (e) {
+        await _logSmsFailureDiagnostic(
+          stage: 'web_verify_otp_exception',
+          errorCode: 'web-verify-exception',
+          rawMessage: e.toString(),
+        );
+        if (!mounted) return;
+        setState(() {
+          _verifying = false;
+          _errorMsg = 'Kod doğrulanamadı: $e';
+        });
+      }
+      return;
+    }
+
     final credential = PhoneAuthProvider.credential(
       verificationId: _verificationId,
       smsCode: _otp,
@@ -626,8 +808,7 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         try {
           await currentUser.linkWithCredential(credential);
         } on FirebaseAuthException catch (e) {
-          if (e.code == 'provider-already-linked' ||
-              e.code == 'credential-already-in-use') {
+          if (e.code == 'provider-already-linked') {
             await currentUser.updatePhoneNumber(credential);
           } else {
             rethrow;
@@ -700,12 +881,22 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         Navigator.of(context).pop(true); // caller handles navigation
       }
     } on FirebaseAuthException catch (e) {
+      await _logSmsFailureDiagnostic(
+        stage: 'apply_credential',
+        errorCode: e.code,
+        rawMessage: e.message ?? e.toString(),
+      );
       if (!mounted) return;
       setState(() {
         _verifying = false;
         _errorMsg = _humanizeError(e);
       });
     } catch (e) {
+      await _logSmsFailureDiagnostic(
+        stage: 'apply_credential_exception',
+        errorCode: 'apply-exception',
+        rawMessage: e.toString(),
+      );
       if (!mounted) return;
       setState(() {
         _verifying = false;
@@ -731,13 +922,26 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
       case 'session-expired':
         return 'Kodun süresi doldu. Lütfen yeni kod isteyin.';
       case 'credential-already-in-use':
-        return 'Bu numara başka bir hesapta kayıtlı.';
+      case 'account-exists-with-different-credential':
+        return 'Bu telefon numarası daha önce başka bir Pazarcık Portal hesabında kullanılmış.\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonuna dokunarak numaranızı bu hesabınıza hemen tanımlatabilirsiniz.';
       case 'provider-already-linked':
         return 'Bu hesaba zaten bir telefon numarası bağlı.';
       case 'invalid-app-credential':
       case 'app-not-authorized':
-        return 'Güvenlik doğrulaması tamamlanamadı.\n'
-            'Aşağıdaki "Yöneticiye Bildir" butonundan manuel onay isteyin.';
+      case 'missing-app-credential':
+      case 'missing-client-identifier':
+        return 'Cihaz güvenlik doğrulaması tamamlanamadı (${e.code}).\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.';
+      case 'sms-region-not-allowed':
+      case 'operation-not-allowed':
+        return 'Seçilen ülke kodu (${_selectedCountry.dialCode}) için SMS gönderimi şu an kısıtlı.\n'
+            'Aşağıdaki "Yöneticiye Bildir" butonundan hemen manuel onay isteyin.';
+      case 'unauthorized-domain':
+        return 'Tarayıcı alan adı doğrulaması başarısız (unauthorized-domain). Lütfen yöneticiye bildirin.';
+      case 'captcha-check-failed':
+      case 'web-context-cancelled':
+        return 'Güvenlik (reCAPTCHA) doğrulaması iptal edildi veya uygulama içi tarayıcı tarafından engellendi. Harici tarayıcıda (Safari/Chrome) deneyin veya yöneticiye bildirin.';
       case 'quota-exceeded':
         return 'SMS kotası aşıldı.\n'
             'Aşağıdaki "Yöneticiye Bildir" butonundan manuel onay isteyin.';
@@ -825,33 +1029,42 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
     if (confirm != true) return;
 
     try {
-      final formattedPhone = phone.isNotEmpty ? _toE164(phone) : (user?.phoneNumber ?? '');
-      final docRef = await FirebaseFirestore.instance.collection('phone_verification_requests').add({
+      final formattedPhone =
+          phone.isNotEmpty ? _toE164(phone) : (user?.phoneNumber ?? '');
+      final fullDiagnosticError = [
+        if (_lastRawErrorCode != null && _lastRawErrorCode!.isNotEmpty)
+          'Kod: $_lastRawErrorCode',
+        if (_lastRawErrorMessage != null && _lastRawErrorMessage!.isNotEmpty)
+          'Detay: $_lastRawErrorMessage',
+        if (_errorMsg != null && _errorMsg!.isNotEmpty) 'Mesaj: $_errorMsg',
+      ].join(' | ');
+
+      final docRef = await FirebaseFirestore.instance
+          .collection('phone_verification_requests')
+          .add({
         'uid': uid,
         'email': email,
-        'fullName': cleanName.isNotEmpty ? cleanName : (user?.displayName ?? 'İsimsiz Kullanıcı'),
+        'fullName': cleanName.isNotEmpty
+            ? cleanName
+            : (user?.displayName ?? 'İsimsiz Kullanıcı'),
+        'rawInput': phone,
         'phoneNumber': formattedPhone,
-        'country': '${_selectedCountry.flag} ${_selectedCountry.name} (${_selectedCountry.dialCode})',
+        'country':
+            '${_selectedCountry.flag} ${_selectedCountry.name} (${_selectedCountry.dialCode})',
         'status': 'pending',
         'issueReason': noteCtrl.text.trim(),
-        'errorDetails': _errorMsg ?? '',
-        'device': kIsWeb ? 'Web' : defaultTargetPlatform.toString(),
+        'errorCode': _lastRawErrorCode ?? '',
+        'errorDetails': fullDiagnosticError,
+        'device': kIsWeb ? 'Web' : defaultTargetPlatform.name,
         'submittedAt': FieldValue.serverTimestamp(),
       });
 
-      await FirebaseFirestore.instance.collection('admin_notifications_log').add({
-        'title': '🚨 Tel Doğrulama Sorunu: ${cleanName.isNotEmpty ? cleanName : formattedPhone}',
-        'body': '${email.isNotEmpty ? email + " • " : ""}$formattedPhone (${_selectedCountry.flag} ${_selectedCountry.name}) kullanıcısı SMS kodu alamadığını bildirdi. Yönetimden manuel onaylayabilirsiniz.',
-        'type': 'phone_verification_request',
-        'docId': docRef.id,
-        'seen': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
+      // NOT: `admin_notifications_log` kaydı `sendAdminNotification` Cloud Function tarafından
+      // Admin SDK ile güvenle yazılır (istemciden doğrudan yazma yetki hatası kaldırıldı).
       try {
         await AdminNotificationService.instance.notifyAdmin(
-          title: '🚨 SMS Doğrulama Sorunu Bildirildi',
-          body: '$cleanName ($phone) kod alamıyor. E-posta: $email',
+          title: '🚨 SMS Doğrulama Sorunu: ${cleanName.isNotEmpty ? cleanName : formattedPhone}',
+          body: '$formattedPhone (${_selectedCountry.flag}) kod alamıyor.${_lastRawErrorCode != null ? " [$_lastRawErrorCode]" : ""} E-posta: $email',
           type: AdminNotifType.general,
           docId: docRef.id,
         );
@@ -1064,6 +1277,59 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
             ],
           ),
         ),
+        if (_phoneCtrl.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Builder(
+            builder: (_) {
+              final raw = _phoneCtrl.text.trim();
+              final valid = _isValidPhone(raw);
+              final e164 = _toE164(raw);
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: valid
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: valid
+                        ? const Color(0xFFA7F3D0)
+                        : const Color(0xFFFDE68A),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      valid
+                          ? CupertinoIcons.checkmark_seal_fill
+                          : CupertinoIcons.info_circle_fill,
+                      size: 15,
+                      color: valid
+                          ? const Color(0xFF059669)
+                          : const Color(0xFFD97706),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        valid
+                            ? 'SMS gönderilecek numara: $e164'
+                            : 'Numara kontrolü: $e164 (${_selectedCountry.name} formatını tamamlayın)',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: valid
+                              ? const Color(0xFF065F46)
+                              : const Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
         if (_errorMsg != null) ...[
           const SizedBox(height: 12),
           _ErrorCard(_errorMsg!),
