@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:pazarcik_portal/services/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const portalWelcomeSeenKey = 'portal_welcome_completed_v1';
@@ -201,12 +202,20 @@ class PortalLaunchScreen extends StatelessWidget {
 }
 
 class _WelcomeSlide {
-  const _WelcomeSlide(this.title, this.subtitle, this.body, this.icon, this.color);
+  const _WelcomeSlide(
+    this.title,
+    this.subtitle,
+    this.body,
+    this.icon,
+    this.color, {
+    this.isNotificationSlide = false,
+  });
   final String title;
   final String subtitle;
   final String body;
   final IconData icon;
   final Color color;
+  final bool isNotificationSlide;
 }
 
 // Sabit (const) liste olarak geri alındı. Çok daha performanslı.
@@ -220,7 +229,7 @@ const _slides = [
   _WelcomeSlide(
       'Mahallenin lezzetleri',
       'Yerel esnafla buluş',
-      'Restoranları ve menülerini keşfet. Ayın indirimli menülerine göz at, siparişini kolayca ver.',
+      'Restoranları, online marketi ve menülerini keşfet. İndirimli fırsatlara göz at, siparişini kolayca ver.',
       Icons.restaurant_rounded,
       _PortalColors.accentOrange),
   _WelcomeSlide(
@@ -230,11 +239,12 @@ const _slides = [
       CupertinoIcons.tag_fill,
       _PortalColors.accentGreen),
   _WelcomeSlide(
-      'Şehrinle buluş',
-      'Birlikte daha güzel',
-      'Meydanda paylaşımları takip et. Nöbetçi eczanelere, taksilere ve şehir rehberine kolayca ulaş.',
-      CupertinoIcons.person_2_fill,
-      _PortalColors.primaryBlue),
+      'Bildirimleri Aktif Et',
+      'Sipariş & önemli duyuruları kaçırma',
+      'Yemek ve market sipariş durumlarını, acil ilçe duyurularını, nöbetçi eczane ve iş fırsatlarını anında sesli almak için bildirimleri aç.',
+      CupertinoIcons.bell_fill,
+      _PortalColors.primaryBlue,
+      isNotificationSlide: true),
 ];
 
 class PortalWelcomePages extends StatefulWidget {
@@ -254,6 +264,7 @@ class PortalWelcomePages extends StatefulWidget {
 class _PortalWelcomePagesState extends State<PortalWelcomePages> {
   final _pages = PageController();
   int _index = 0;
+  bool _activatingNotifications = false;
 
   @override
   void dispose() {
@@ -333,37 +344,98 @@ class _PortalWelcomePagesState extends State<PortalWelcomePages> {
                 
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: widget.saving
-                          ? null
-                          : () {
-                              if (_index == _slides.length - 1) {
-                                widget.onFinish();
-                              } else {
-                                _go(_index + 1);
-                              }
-                            },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _PortalColors.primaryBlue,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size.fromHeight(54),
-                        padding: const EdgeInsets.all(16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: (widget.saving || _activatingNotifications)
+                              ? null
+                              : () async {
+                                  if (_index == _slides.length - 1) {
+                                    setState(
+                                        () => _activatingNotifications = true);
+                                    try {
+                                      final prefs =
+                                          await SharedPreferences.getInstance();
+                                      await prefs.setBool(
+                                          'notif_onboarding_seen_v2', true);
+                                      await NotificationService()
+                                          .requestAndActivateNotifications(
+                                        openSettingsIfPermanentlyDenied: false,
+                                      );
+                                    } catch (_) {}
+                                    if (mounted) {
+                                      setState(() =>
+                                          _activatingNotifications = false);
+                                    }
+                                    await widget.onFinish();
+                                  } else {
+                                    _go(_index + 1);
+                                  }
+                                },
+                          icon: (widget.saving || _activatingNotifications)
+                              ? const SizedBox.shrink()
+                              : Icon(
+                                  _index == _slides.length - 1
+                                      ? CupertinoIcons.bell_fill
+                                      : CupertinoIcons.arrow_right,
+                                  size: 20,
+                                ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _PortalColors.primaryBlue,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.fromHeight(54),
+                            padding: const EdgeInsets.all(16),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          label: (widget.saving || _activatingNotifications)
+                              ? const CupertinoActivityIndicator(
+                                  color: Colors.white)
+                              : Text(
+                                  _index == _slides.length - 1
+                                      ? 'Bildirimleri Aktif Et ve Başla'
+                                      : 'Devam Et',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                         ),
                       ),
-                      child: widget.saving
-                          ? const CupertinoActivityIndicator(color: Colors.white)
-                          : Text(
-                              _index == _slides.length - 1 ? 'Başlayalım' : 'Devam Et',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                              ),
+                      if (_index == _slides.length - 1) ...[
+                        const SizedBox(height: 6),
+                        TextButton(
+                          onPressed: (widget.saving || _activatingNotifications)
+                              ? null
+                              : () async {
+                                  try {
+                                    final prefs =
+                                        await SharedPreferences.getInstance();
+                                    await prefs.setInt(
+                                      'notif_prompt_snoozed_until_ms',
+                                      DateTime.now()
+                                          .add(const Duration(days: 2))
+                                          .millisecondsSinceEpoch,
+                                    );
+                                  } catch (_) {}
+                                  await widget.onFinish();
+                                },
+                          child: Text(
+                            'Şimdilik Geç',
+                            style: TextStyle(
+                              color: dark
+                                  ? Colors.white60
+                                  : const Color(0xFF64748B),
+                              fontWeight: FontWeight.w600,
                             ),
-                    ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ],

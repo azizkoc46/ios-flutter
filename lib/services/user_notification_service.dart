@@ -33,9 +33,11 @@ class UserNotificationService {
       if (extraData != null) ...extraData,
     };
 
+    String createdPersonalNotifId = '';
     try {
       // 1. In-app Bildirim Kutusu (notifications koleksiyonu)
-      await FirebaseFirestore.instance.collection('notifications').add({
+      final notifRef =
+          await FirebaseFirestore.instance.collection('notifications').add({
         'to': targetUid,
         'from': 'admin',
         'title': title,
@@ -50,6 +52,7 @@ class UserNotificationService {
         'time': FieldValue.serverTimestamp(),
         ...mergedData,
       });
+      createdPersonalNotifId = notifRef.id;
       debugPrint('[UserNotification] notifications koleksiyonuna eklendi.');
     } catch (e) {
       debugPrint('[UserNotification] In-app bildirim kaydetme hatası: $e');
@@ -58,14 +61,21 @@ class UserNotificationService {
     try {
       // 2. Cloud Function tetikleme kuyruğu
       final instId = (extraData?['institutionId'] ?? '').toString().trim();
-      await FirebaseFirestore.instance.collection('user_notification_requests').add({
+      final payloadData = {
+        ...mergedData,
+        if (createdPersonalNotifId.isNotEmpty)
+          'personalNotifId': createdPersonalNotifId,
+      };
+      await FirebaseFirestore.instance
+          .collection('user_notification_requests')
+          .add({
         'targetUid': targetUid,
         'title': title,
         'body': body,
         'type': type,
         'docId': docId ?? '',
         if (instId.isNotEmpty) 'institutionId': instId,
-        'data': mergedData.map((k, v) => MapEntry(k, v.toString())),
+        'data': payloadData.map((k, v) => MapEntry(k, v.toString())),
         'status': 'queued',
         'requestedBy': FirebaseAuth.instance.currentUser?.uid ?? 'admin',
         'createdAt': FieldValue.serverTimestamp(),

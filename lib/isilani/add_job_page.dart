@@ -191,7 +191,9 @@ class _AddJobPageState extends State<AddJobPage> {
               (jobData['companyName'] ?? 'Pazarcık').toString();
 
           // 1. Genel Bildirim Havuzuna Ekle (Uygulama içi bildirim kutusu için)
-          await FirebaseFirestore.instance.collection('app_notifications').add({
+          final appNotifRef = await FirebaseFirestore.instance
+              .collection('app_notifications')
+              .add({
             'title': '💼 Yeni İş İlanı: $titleText',
             'body':
                 '$companyText yeni bir personel arıyor. Başvurmak ve detayları görmek için dokunun.',
@@ -203,13 +205,15 @@ class _AddJobPageState extends State<AddJobPage> {
             'topic': 'is_ilanlari',
             'createdAt': FieldValue.serverTimestamp(),
             'isActive': true,
+            'pushStatus': 'queued',
+            'readCount': 0,
           });
 
           // 2. FCM Push Kuyruğuna Ekle (is_ilanlari konusuna abone olanlara push bildirimi)
           await FirebaseFirestore.instance
               .collection('notification_send_requests')
               .add({
-            'notificationId': newDocRef.id,
+            'notificationId': appNotifRef.id,
             'title': '💼 Yeni İş İlanı: $titleText',
             'body':
                 '$companyText yeni bir personel arıyor. Detaylar ve başvuru için dokunun.',

@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart' as perm_handler;
 import 'package:pazarcik_portal/services/notification_router.dart';
 import 'package:pazarcik_portal/services/order_sound_alert.dart';
 import 'package:pazarcik_portal/widgets/interactive_poll_dialog.dart';
@@ -30,6 +31,13 @@ class NotificationService {
   StreamSubscription<QuerySnapshot>? _buyerOrderSub;
   final Map<String, String> _knownBuyerOrderStatuses = {};
   bool _buyerOrdersInitialized = false;
+  bool _isInitialized = false;
+  AuthorizationStatus _lastAuthStatus = AuthorizationStatus.notDetermined;
+
+  final ValueNotifier<bool> permissionGrantedNotifier = ValueNotifier<bool>(true);
+
+  bool get isPermissionGranted => permissionGrantedNotifier.value;
+  AuthorizationStatus get lastAuthorizationStatus => _lastAuthStatus;
 
   Future<void> _safeSubscribeTopic(String topic) async {
     if (kIsWeb) return;
@@ -107,23 +115,23 @@ class NotificationService {
     enableVibration: true,
   );
 
-  Future<void> initialize(GlobalKey<NavigatorState> key) async {
+  Future<void> initialize(GlobalKey<NavigatorState> key, {bool requestSystemPromptImmediately = false}) async {
     navigatorKey = key;
+    if (_isInitialized) {
+      await refreshPermissionAndSyncToken();
+      return;
+    }
+    _isInitialized = true;
 
     if (!kIsWeb) {
       tz.initializeTimeZones();
       tz.setLocalLocation(tz.getLocation('Europe/Istanbul'));
     }
 
-    // 1. Bildirim İzinleri (Hem Android hem iOS için ses izni istenir)
-    try {
-      await FirebaseMessaging.instance.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-    } catch (e) {
-      debugPrint('FCM izin isteme uyarısı: $e');
+    // 1. Mevcut Bildirim İznini Kontrol Et (Girişte özel bildirim karşılama ekranı göstermek için)
+    await refreshPermissionStatusOnly();
+    if (requestSystemPromptImmediately) {
+      await requestAndActivateNotifications();
     }
 
     // 2. Foreground Ayarları (Uygulama açıkken tepeden sesli düşmesi için)
@@ -163,11 +171,20 @@ class NotificationService {
 
     // 5. Token İşlemleri & Oturum Dinleyici (Alıcıya otomatik sesli sipariş bildirimi!)
     _saveToken();
-    FirebaseMessaging.instance.onTokenRefresh.listen(_updateTokenInFirestore);
+    try {
+      FirebaseMessaging.instance.onTokenRefresh.listen(_updateTokenInFirestore);
+    } catch (_) {}
     _authSub?.cancel();
     _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user != null && !user.isAnonymous) {
         _saveToken();
+        // Profil yeni oluşturuluyorsa 2.5 sn sonra tekrar eşitle (race condition koruması)
+        Future.delayed(const Duration(milliseconds: 2500), () {
+          final cur = FirebaseAuth.instance.currentUser;
+          if (cur != null && !cur.isAnonymous) {
+            _saveToken();
+          }
+        });
         _startBuyerOrderWatcher(user.uid);
       } else {
         _buyerOrderSub?.cancel();
@@ -482,7 +499,13 @@ class NotificationService {
 
     final notificationId = (data['notificationId'] ?? '').toString();
     if (notificationId.isNotEmpty) {
-      await _markAppNotificationAsRead(notificationId);
+      await markAppNotificationAsRead(notificationId, source: 'push_click');
+    }
+
+    final personalNotifId =
+        (data['personalNotifId'] ?? data['inAppNotifId'] ?? '').toString();
+    if (personalNotifId.isNotEmpty) {
+      await markPersonalNotificationAsRead(personalNotifId);
     }
 
     if (navigatorKey?.currentContext == null &&
@@ -512,20 +535,239 @@ class NotificationService {
     await NotificationRouter.navigateToTarget(context, data);
   }
 
-  Future<void> _markAppNotificationAsRead(String notificationId) async {
+  Future<void> markAppNotificationAsRead(
+    String notificationId, {
+    String source = 'inbox',
+  }) async {
+    if (notificationId.trim().isEmpty) return;
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null || user.isAnonymous) return;
 
-    await FirebaseFirestore.instance
-        .collection('app_notifications')
-        .doc(notificationId)
-        .collection('reads')
-        .doc(user.uid)
-        .set({
-      'uid': user.uid,
-      'userName': user.displayName ?? user.email ?? 'Kullanıcı',
-      'readAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    String resolvedName = (user.displayName ?? '').trim();
+    String resolvedEmail = (user.email ?? '').trim();
+    String resolvedPhone = (user.phoneNumber ?? '').trim();
+
+    try {
+      final customerSnap = await FirebaseFirestore.instance
+          .collection('customers')
+          .doc(user.uid)
+          .get();
+      if (customerSnap.exists) {
+        final d = customerSnap.data() ?? {};
+        if (resolvedName.isEmpty) {
+          resolvedName = (d['fullName'] ?? d['fullname'] ?? d['name'] ?? '')
+              .toString()
+              .trim();
+        }
+        if (resolvedEmail.isEmpty) {
+          resolvedEmail = (d['email'] ?? '').toString().trim();
+        }
+        if (resolvedPhone.isEmpty) {
+          resolvedPhone =
+              (d['phone'] ?? d['phoneNumber'] ?? '').toString().trim();
+        }
+      }
+    } catch (_) {}
+
+    if (resolvedName.isEmpty) {
+      resolvedName = resolvedEmail.isNotEmpty ? resolvedEmail : 'Pazarcık Üyesi';
+    }
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('app_notifications')
+          .doc(notificationId)
+          .collection('reads')
+          .doc(user.uid)
+          .set({
+        'uid': user.uid,
+        'userName': resolvedName,
+        'userEmail': resolvedEmail,
+        'userPhone': resolvedPhone,
+        'platform': kIsWeb
+            ? 'web'
+            : (defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'),
+        'source': source,
+        'readAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Okundu kaydı yazma uyarısı ($notificationId): $e');
+    }
+  }
+
+  Future<void> markPersonalNotificationAsRead(String docId) async {
+    if (docId.trim().isEmpty) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.isAnonymous) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('notifications')
+          .doc(docId)
+          .update({
+        'isRead': true,
+        'readAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
+  // --- İZİN DURUMU KONTROL & GİRİŞTE AKTİFLEŞTİRME ---
+  Future<bool> refreshPermissionStatusOnly() async {
+    try {
+      if (kIsWeb) {
+        final perm = OrderSoundAlert.getBrowserNotificationPermission();
+        final granted = perm == 'granted';
+        _lastAuthStatus = granted
+            ? AuthorizationStatus.authorized
+            : (perm == 'denied'
+                ? AuthorizationStatus.denied
+                : AuthorizationStatus.notDetermined);
+        permissionGrantedNotifier.value = granted;
+        return granted;
+      }
+
+      final settings =
+          await FirebaseMessaging.instance.getNotificationSettings();
+      _lastAuthStatus = settings.authorizationStatus;
+      bool granted =
+          settings.authorizationStatus == AuthorizationStatus.authorized ||
+              settings.authorizationStatus == AuthorizationStatus.provisional;
+
+      // Android 13+ ekstra çalışma zamanı izin kontrolü
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final status = await perm_handler.Permission.notification.status;
+          if (status.isDenied || status.isPermanentlyDenied) {
+            granted = false;
+            _lastAuthStatus = AuthorizationStatus.denied;
+          } else if (status.isGranted) {
+            granted = true;
+            _lastAuthStatus = AuthorizationStatus.authorized;
+          }
+        } catch (_) {}
+      }
+
+      permissionGrantedNotifier.value = granted;
+      return granted;
+    } catch (e) {
+      debugPrint('Bildirim izin kontrol uyarısı: $e');
+      return permissionGrantedNotifier.value;
+    }
+  }
+
+  Future<bool> refreshPermissionAndSyncToken() async {
+    final granted = await refreshPermissionStatusOnly();
+    await _syncPermissionStateToCustomerDoc(granted);
+    if (granted) {
+      await _saveToken();
+      await _safeSubscribeTopic("all_users");
+      await _safeSubscribeTopic("pazarcik_duyuru");
+    }
+    return granted;
+  }
+
+  /// Kullanıcının girişte tek dokunuşla bildirimleri aktif etmesini sağlar.
+  /// İzin sistem tarafından daha önce kalıcı reddedilmişse ve [openSettingsIfPermanentlyDenied]
+  /// true ise doğrudan telefonun uygulama bildirim ayarlarını açar.
+  Future<bool> requestAndActivateNotifications({
+    bool openSettingsIfPermanentlyDenied = false,
+  }) async {
+    try {
+      OrderSoundAlert.unlockAudio();
+
+      if (kIsWeb) {
+        final browserPerm =
+            await OrderSoundAlert.requestBrowserNotificationPermission();
+        try {
+          await FirebaseMessaging.instance.requestPermission(
+            alert: true,
+            badge: true,
+            sound: true,
+          );
+        } catch (_) {}
+        final granted = browserPerm == 'granted' ||
+            OrderSoundAlert.getBrowserNotificationPermission() == 'granted';
+        _lastAuthStatus = granted
+            ? AuthorizationStatus.authorized
+            : AuthorizationStatus.denied;
+        permissionGrantedNotifier.value = granted;
+        await _syncPermissionStateToCustomerDoc(granted);
+        if (granted) {
+          await _saveToken();
+        }
+        return granted;
+      }
+
+      // Android 13+ çalışma zamanı izni
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final preStatus = await perm_handler.Permission.notification.status;
+          final reqStatus =
+              await perm_handler.Permission.notification.request();
+          if ((reqStatus.isPermanentlyDenied ||
+                  (preStatus.isDenied && reqStatus.isDenied)) &&
+              openSettingsIfPermanentlyDenied) {
+            await perm_handler.openAppSettings();
+          }
+        } catch (_) {}
+      }
+
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+        provisional: false,
+      );
+      _lastAuthStatus = settings.authorizationStatus;
+
+      bool granted =
+          settings.authorizationStatus == AuthorizationStatus.authorized ||
+              settings.authorizationStatus == AuthorizationStatus.provisional;
+
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final st = await perm_handler.Permission.notification.status;
+          granted = st.isGranted;
+        } catch (_) {}
+      }
+
+      if (!granted &&
+          openSettingsIfPermanentlyDenied &&
+          defaultTargetPlatform == TargetPlatform.iOS) {
+        await perm_handler.openAppSettings();
+      }
+
+      permissionGrantedNotifier.value = granted;
+      await _syncPermissionStateToCustomerDoc(granted);
+
+      if (granted) {
+        await _safeSubscribeTopic("all_users");
+        await _safeSubscribeTopic("pazarcik_duyuru");
+        await _saveToken();
+      }
+      return granted;
+    } catch (e) {
+      debugPrint('Bildirim aktifleştirme hatası: $e');
+      return false;
+    }
+  }
+
+  Future<void> _syncPermissionStateToCustomerDoc(bool granted) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.isAnonymous) return;
+    try {
+      final docRef =
+          FirebaseFirestore.instance.collection('customers').doc(user.uid);
+      final snap = await docRef.get();
+      if (!snap.exists) return;
+      await docRef.set({
+        'notificationsEnabled': granted,
+        'notifPermissionStatus': granted ? 'granted' : 'denied',
+        'notifPlatform': kIsWeb
+            ? 'web'
+            : (defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'),
+        'lastActive': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (_) {}
   }
 
   // --- ANKET DİYALOGU ---
@@ -569,8 +811,25 @@ class NotificationService {
   // --- TOKEN YÖNETİMİ ---
   Future<void> _saveToken() async {
     try {
+      if (kIsWeb) {
+        // Web'de henüz bildirim izni verilmemişse tarayıcı izin popup'ını zamansız tetiklememek için bekle
+        if (OrderSoundAlert.getBrowserNotificationPermission() != 'granted') {
+          return;
+        }
+      } else {
+        // iOS'ta APNs token'ın sisteme oturması 1-2 saniye sürebilir; hazır değilse kısa bekleme yap
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          for (int i = 0; i < 4; i++) {
+            final apns = await FirebaseMessaging.instance.getAPNSToken();
+            if (apns != null && apns.isNotEmpty) break;
+            await Future.delayed(const Duration(milliseconds: 700));
+          }
+        }
+      }
       String? token = await FirebaseMessaging.instance.getToken();
-      if (token != null) await _updateTokenInFirestore(token);
+      if (token != null && token.isNotEmpty) {
+        await _updateTokenInFirestore(token);
+      }
     } catch (e) {
       debugPrint("FCM token alma hatası: $e");
     }
@@ -608,10 +867,22 @@ class NotificationService {
 
       if (!userDoc.exists) {
         debugPrint(
-            "customers/${user.uid} henüz oluşmamış, FCM token kaydı atlandı.");
+            "customers/${user.uid} henüz oluşmamış, 2 sn sonra tekrar denenecek.");
+        Future.delayed(const Duration(seconds: 2), () async {
+          try {
+            final retrySnap = await FirebaseFirestore.instance
+                .collection('customers')
+                .doc(user.uid)
+                .get();
+            if (retrySnap.exists) {
+              await _updateTokenInFirestore(token);
+            }
+          } catch (_) {}
+        });
         return;
       }
 
+      final granted = await refreshPermissionStatusOnly();
       final role = (userDoc.data()?['role'] ?? '').toString();
       if (role == 'satici' || role == 'seller' || role == 'kurumsal_satici') {
         await _safeSubscribeTopic("seller_${user.uid}");
@@ -630,6 +901,12 @@ class NotificationService {
           .doc(user.uid)
           .set({
         'fcmToken': token,
+        'notificationsEnabled': granted,
+        'notifPermissionStatus': granted ? 'granted' : 'denied',
+        'notifPlatform': kIsWeb
+            ? 'web'
+            : (defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android'),
+        'tokenUpdatedAt': FieldValue.serverTimestamp(),
         'lastActive': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {

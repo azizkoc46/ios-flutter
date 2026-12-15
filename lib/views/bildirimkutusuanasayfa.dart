@@ -8,6 +8,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:pazarcik_portal/services/notification_router.dart';
+import 'package:pazarcik_portal/services/notification_service.dart';
+import 'package:pazarcik_portal/widgets/notification_permission_prompt.dart';
 import 'package:pazarcik_portal/widgets/interactive_poll_dialog.dart';
 import 'package:pazarcik_portal/widgets/cek_gonder_reply_dialog.dart';
 import 'package:pazarcik_portal/esnaf_sistemi/lib/views/main/customer/order_tracking_screen.dart';
@@ -24,6 +26,8 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
   List<Map<String, dynamic>> allNotifications = [];
   List<Map<String, dynamic>> adminList = [];
   List<Map<String, dynamic>> personalList = [];
+  final Set<String> _readGlobalIds = {};
+  bool _readStatesLoaded = false;
 
   bool isLoading = true;
   StreamSubscription? adminSub;
@@ -49,7 +53,7 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
         .collection('app_notifications')
         .where('isActive', isEqualTo: true)
         .snapshots()
-        .listen((snapshot) {
+        .listen((snapshot) async {
       adminList = snapshot.docs.map((doc) {
         final data = doc.data();
         data['docId'] = doc.id;
@@ -57,6 +61,21 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
         return data;
       }).toList();
 
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null && !user.isAnonymous && snapshot.docs.isNotEmpty) {
+        await Future.wait(snapshot.docs.map((doc) async {
+          try {
+            final readDoc = await doc.reference
+                .collection('reads')
+                .doc(user.uid)
+                .get();
+            if (readDoc.exists) {
+              _readGlobalIds.add(doc.id);
+            }
+          } catch (_) {}
+        }));
+      }
+      _readStatesLoaded = true;
       _mergeAndSort();
     });
 
@@ -97,14 +116,18 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
 
   Future<void> _handleTap(Map<String, dynamic> notif) async {
     if (notif['isGlobal'] == false && notif['isRead'] == false) {
-      await FirebaseFirestore.instance
-          .collection('notifications')
-          .doc(notif['docId'])
-          .update({'isRead': true});
+      await NotificationService()
+          .markPersonalNotificationAsRead((notif['docId'] ?? '').toString());
     }
 
     if (notif['isGlobal'] == true) {
-      await _markGlobalNotificationAsRead(notif['docId']);
+      final docId = (notif['docId'] ?? '').toString();
+      if (docId.isNotEmpty) {
+        if (mounted) {
+          setState(() => _readGlobalIds.add(docId));
+        }
+        await _markGlobalNotificationAsRead(docId);
+      }
     }
 
     if (!mounted) return;
@@ -164,19 +187,8 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
   }
 
   Future<void> _markGlobalNotificationAsRead(String notificationId) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    await FirebaseFirestore.instance
-        .collection('app_notifications')
-        .doc(notificationId)
-        .collection('reads')
-        .doc(user.uid)
-        .set({
-      'uid': user.uid,
-      'userName': user.displayName ?? user.email ?? 'Kullanıcı',
-      'readAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    await NotificationService()
+        .markAppNotificationAsRead(notificationId, source: 'inbox');
   }
 
   void _showNotificationDetail(Map<String, dynamic> notif) {
@@ -443,13 +455,26 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
   }
 
   Future<void> _markAllAsRead() async {
+    final user = FirebaseAuth.instance.currentUser;
     for (final notif in personalList) {
       if (notif['isRead'] == false) {
-        await FirebaseFirestore.instance
-            .collection('notifications')
-            .doc(notif['docId'])
-            .update({'isRead': true});
+        await NotificationService()
+            .markPersonalNotificationAsRead((notif['docId'] ?? '').toString());
       }
+    }
+
+    if (user != null && !user.isAnonymous) {
+      for (final gNotif in adminList) {
+        final docId = (gNotif['docId'] ?? '').toString();
+        if (docId.isNotEmpty && !_readGlobalIds.contains(docId)) {
+          _readGlobalIds.add(docId);
+          await NotificationService().markAppNotificationAsRead(
+            docId,
+            source: 'mark_all_inbox',
+          );
+        }
+      }
+      if (mounted) setState(() {});
     }
 
     if (!mounted) return;
@@ -508,25 +533,39 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
           ),
         ],
       ),
-      body: isLoading
-          ? const Center(child: CupertinoActivityIndicator(radius: 15))
-          : allNotifications.isEmpty
-              ? const Center(
-                  child: Text(
-                    "Henüz bir bildiriminiz yok.",
-                    style: TextStyle(color: Colors.grey),
-                  ),
-                )
-              : ListView.builder(
-                  itemCount: allNotifications.length,
-                  padding: const EdgeInsets.all(20),
-                  physics: const BouncingScrollPhysics(),
-                  itemBuilder: (context, index) {
-                    final notif = allNotifications[index];
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: HomeNotificationPermissionBanner(isDark: isDark),
+          ),
+          Expanded(
+            child: isLoading
+                ? const Center(child: CupertinoActivityIndicator(radius: 15))
+                : allNotifications.isEmpty
+                    ? const Center(
+                        child: Text(
+                          "Henüz bir bildiriminiz yok.",
+                          style: TextStyle(color: Colors.grey),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: allNotifications.length,
+                        padding: const EdgeInsets.all(20),
+                        physics: const BouncingScrollPhysics(),
+                        itemBuilder: (context, index) {
+                          final notif = allNotifications[index];
 
-                    final bool isGlobal = notif['isGlobal'];
-                    final bool isRead =
-                        isGlobal ? true : (notif['isRead'] ?? false);
+                          final bool isGlobal = notif['isGlobal'] == true;
+                          final curUser = FirebaseAuth.instance.currentUser;
+                          final bool isRead = isGlobal
+                              ? (curUser == null ||
+                                      curUser.isAnonymous ||
+                                      !_readStatesLoaded
+                                  ? true
+                                  : _readGlobalIds.contains(
+                                      (notif['docId'] ?? '').toString()))
+                              : (notif['isRead'] == true);
                     final String type = notif['type'] ?? '';
                     final String title = notif['title'] ?? 'Yeni Bildirim';
                     final String body = notif['body'] ?? notif['message'] ?? '';
@@ -656,6 +695,9 @@ class _BildirimKutusuAnaSayfaState extends State<BildirimKutusuAnaSayfa> {
                     );
                   },
                 ),
+          ),
+        ],
+      ),
     );
   }
 }

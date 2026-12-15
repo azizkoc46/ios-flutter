@@ -29,6 +29,7 @@ import 'admin_ad_management_tab.dart';
 import 'sikayet.dart';
 import 'package:pazarcik_portal/business/business_add_page.dart';
 import 'admin_notification_service.dart';
+import 'admin_notification_sender_page.dart';
 
 class AdminPanelScreen extends StatefulWidget {
   const AdminPanelScreen({Key? key}) : super(key: key);
@@ -326,6 +327,13 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
       onSelected: (val) {
         if (val == 'story') {
           _showAddStoryDialog();
+        } else if (val == 'push_notif') {
+          Navigator.push(
+            context,
+            CupertinoPageRoute(
+              builder: (_) => const AdminNotificationSenderPage(),
+            ),
+          );
         } else {
           Navigator.push(
             context,
@@ -336,6 +344,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
         }
       },
       itemBuilder: (_) => [
+        _menuItem('push_notif', CupertinoIcons.paperplane_fill,
+            'Bildirim Gönder & Okunma Takibi', Colors.orange),
+        const PopupMenuDivider(),
         _menuItem('story', CupertinoIcons.play_circle_fill, 'Öne Çıkan Ekle',
             Colors.purple),
         const PopupMenuDivider(),

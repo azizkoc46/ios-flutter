@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
+import 'package:pazarcik_portal/services/user_notification_service.dart';
 
 class AdminNotificationSenderPage extends StatefulWidget {
   const AdminNotificationSenderPage({Key? key}) : super(key: key);
@@ -418,6 +420,7 @@ class _AdminNotificationSenderPageState
         'updatedAt': FieldValue.serverTimestamp(),
         'isActive': true,
         'pushStatus': 'queued',
+        'readCount': 0,
       });
 
       await FirebaseFirestore.instance
@@ -510,51 +513,15 @@ class _AdminNotificationSenderPageState
         .delete();
   }
 
-  void _showReadUsers(String notificationId) {
+  void _showReadUsers(String notificationId, {String notifTitle = ''}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _AdminBottomSheet(
-        title: "Okuyan Kullanıcılar",
-        child: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('app_notifications')
-              .doc(notificationId)
-              .collection('reads')
-              .orderBy('readAt', descending: true)
-              .snapshots(),
-          builder: (context, snapshot) {
-            if (!snapshot.hasData) {
-              return const Center(child: CupertinoActivityIndicator());
-            }
-
-            final docs = snapshot.data!.docs;
-
-            if (docs.isEmpty) {
-              return const Center(child: Text("Henüz okuyan yok."));
-            }
-
-            return ListView.builder(
-              itemCount: docs.length,
-              padding: const EdgeInsets.all(16),
-              itemBuilder: (context, index) {
-                final data = docs[index].data() as Map<String, dynamic>;
-                final Timestamp? readAt = data['readAt'];
-
-                return ListTile(
-                  leading: const Icon(CupertinoIcons.person_fill),
-                  title: Text(data['userName'] ?? data['uid'] ?? 'Kullanıcı'),
-                  subtitle: Text(
-                    readAt == null
-                        ? data['uid'] ?? ''
-                        : "${data['uid'] ?? ''}\n${readAt.toDate()}",
-                  ),
-                );
-              },
-            );
-          },
-        ),
+      builder: (_) => _NotificationAudienceSheet(
+        notificationId: notificationId,
+        notificationTitle: notifTitle,
+        adminColor: adminColor,
       ),
     );
   }
@@ -709,35 +676,40 @@ class _AdminNotificationSenderPageState
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: _isLoading
-          ? const Center(child: CupertinoActivityIndicator(radius: 15))
-          : DefaultTabController(
-              length: 2,
-              child: Column(
-                children: [
-                  Container(
-                    color: Colors.white,
-                    child: const TabBar(
-                      labelColor: Color(0xFF0056D2),
-                      unselectedLabelColor: Colors.grey,
-                      indicatorColor: Color(0xFF0056D2),
-                      tabs: [
-                        Tab(text: "Yeni Gönder"),
-                        Tab(text: "Gönderilenler"),
-                      ],
-                    ),
+          body: _isLoading
+              ? const Center(child: CupertinoActivityIndicator(radius: 15))
+              : DefaultTabController(
+                  length: 3,
+                  child: Column(
+                    children: [
+                      Container(
+                        color: Colors.white,
+                        child: const TabBar(
+                          labelColor: Color(0xFF0056D2),
+                          unselectedLabelColor: Colors.grey,
+                          indicatorColor: Color(0xFF0056D2),
+                          isScrollable: false,
+                          labelStyle: TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 12.5),
+                          tabs: [
+                            Tab(text: "Yeni Gönder"),
+                            Tab(text: "Genel & Okunma"),
+                            Tab(text: "Kişisel Takip"),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: TabBarView(
+                          children: [
+                            _buildCreateForm(),
+                            _buildSentNotifications(),
+                            _buildPersonalNotificationsAudit(),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  Expanded(
-                    child: TabBarView(
-                      children: [
-                        _buildCreateForm(),
-                        _buildSentNotifications(),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
     );
   }
 
@@ -793,130 +765,402 @@ class _AdminNotificationSenderPageState
   }
 
   Widget _buildSentNotifications() {
+    return Column(
+      children: [
+        _buildGlobalPermissionOverviewBanner(),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('app_notifications')
+                .orderBy('createdAt', descending: true)
+                .limit(50)
+                .snapshots(),
+            builder: (context, snapshot) {
+              if (!snapshot.hasData) {
+                return const Center(child: CupertinoActivityIndicator());
+              }
+
+              final docs = snapshot.data!.docs;
+
+              if (docs.isEmpty) {
+                return const Center(child: Text("Henüz bildirim gönderilmedi."));
+              }
+
+              return StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('customers')
+                    .snapshots(),
+                builder: (context, custSnap) {
+                  final totalCustomers = custSnap.data?.docs.length ?? 0;
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: docs.length,
+                    itemBuilder: (context, index) {
+                      final doc = docs[index];
+                      final data = doc.data() as Map<String, dynamic>;
+
+                      final title = (data['title'] ?? '').toString();
+                      final body = (data['body'] ?? '').toString();
+                      final type = (data['type'] ?? 'Duyuru').toString();
+                      final linkUrl = (data['linkUrl'] ?? '').toString();
+                      final targetType =
+                          (data['targetType'] ?? 'none').toString();
+                      final targetLabel =
+                          (data['targetLabel'] ?? '').toString();
+                      final pushStatus = (data['pushStatus'] ?? '').toString();
+                      final isActive = data['isActive'] == true;
+                      final pollOptions = data['pollOptions'] as List? ?? [];
+                      final directSent =
+                          (data['directSuccessCount'] as num?)?.toInt();
+                      final Timestamp? createdAt = data['createdAt'];
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          border:
+                              Border.all(color: Colors.black.withOpacity(0.05)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                _miniBadge(type, adminColor),
+                                _miniBadge(
+                                  isActive ? "Aktif" : "Pasif",
+                                  isActive ? Colors.green : Colors.orange,
+                                ),
+                                if (pushStatus.isNotEmpty)
+                                  _miniBadge(
+                                    pushStatus == 'sent'
+                                        ? "Push Gönderildi"
+                                        : pushStatus,
+                                    pushStatus == 'sent'
+                                        ? Colors.green
+                                        : Colors.blueGrey,
+                                  ),
+                                if (directSent != null && directSent > 0)
+                                  _miniBadge(
+                                      "📲 $directSent Cihaz", Colors.teal),
+                                if (linkUrl.isNotEmpty)
+                                  _miniBadge("Dış Link", Colors.purple),
+                                if (targetType != 'none' && targetType != 'url')
+                                  _miniBadge(
+                                    targetLabel.isNotEmpty
+                                        ? targetLabel
+                                        : (_targetLabels[targetType] ??
+                                            targetType),
+                                    Colors.deepPurple,
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ),
+                                if (createdAt != null)
+                                  Text(
+                                    DateFormat('dd MMM HH:mm', 'tr_TR')
+                                        .format(createdAt.toDate()),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.black45,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              body,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.black54),
+                            ),
+                            const SizedBox(height: 12),
+                            // Canlı Okuyan / Okumayan Sayaç Özeti
+                            StreamBuilder<QuerySnapshot>(
+                              stream: FirebaseFirestore.instance
+                                  .collection('app_notifications')
+                                  .doc(doc.id)
+                                  .collection('reads')
+                                  .snapshots(),
+                              builder: (context, readSnap) {
+                                final readCount =
+                                    readSnap.data?.docs.length ??
+                                        ((data['readCount'] as num?)?.toInt() ??
+                                            0);
+                                final unreadCount = totalCustomers > readCount
+                                    ? (totalCustomers - readCount)
+                                    : 0;
+                                final pct = totalCustomers > 0
+                                    ? (readCount / totalCustomers)
+                                        .clamp(0.0, 1.0)
+                                    : 0.0;
+
+                                return Container(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(13),
+                                    border: Border.all(
+                                        color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                              CupertinoIcons
+                                                  .checkmark_seal_fill,
+                                              size: 15,
+                                              color: Color(0xFF10B981)),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            'Okuyan: $readCount',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF059669),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 14),
+                                          const Icon(CupertinoIcons.clock_fill,
+                                              size: 15,
+                                              color: Color(0xFFEF4444)),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            'Okumayan: $unreadCount',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFFDC2626),
+                                            ),
+                                          ),
+                                          const Spacer(),
+                                          Text(
+                                            '%${(pct * 100).toStringAsFixed(0)}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                              color: adminColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 7),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(99),
+                                        child: LinearProgressIndicator(
+                                          value: pct,
+                                          minHeight: 6,
+                                          backgroundColor:
+                                              const Color(0xFFE2E8F0),
+                                          color: const Color(0xFF10B981),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: () => _showReadUsers(
+                                      doc.id,
+                                      notifTitle: title,
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor:
+                                          adminColor.withOpacity(0.1),
+                                      foregroundColor: adminColor,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 10),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(CupertinoIcons.person_2_fill,
+                                        size: 17),
+                                    label: const Text(
+                                      "Kim Okudu / Okumadı?",
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (type == 'Anket') ...[
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        _showPollResults(doc.id, pollOptions),
+                                    icon: const Icon(Icons.poll_outlined,
+                                        size: 17),
+                                    label: const Text("Anket"),
+                                  ),
+                                ],
+                                const SizedBox(width: 6),
+                                CupertinoButton(
+                                  padding: EdgeInsets.zero,
+                                  child: const Icon(
+                                      CupertinoIcons.ellipsis_vertical),
+                                  onPressed: () => _showNotificationActions(
+                                    doc.id,
+                                    isActive,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Üstte kaç kullanıcının bildirim izninin açık (fcmToken kayıtlı) / kaçının kapalı olduğunu özetler
+  Widget _buildGlobalPermissionOverviewBanner() {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('app_notifications')
-          .orderBy('createdAt', descending: true)
-          .limit(50)
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return const Center(child: CupertinoActivityIndicator());
+      stream: FirebaseFirestore.instance.collection('customers').snapshots(),
+      builder: (context, snap) {
+        if (!snap.hasData) return const SizedBox.shrink();
+        final docs = snap.data!.docs;
+        int tokenActive = 0;
+        int explicitDenied = 0;
+        for (final d in docs) {
+          final m = d.data() as Map<String, dynamic>;
+          final tk = (m['fcmToken'] ?? '').toString().trim();
+          final st = (m['notifPermissionStatus'] ?? '').toString();
+          if (tk.length > 20 && st != 'denied') {
+            tokenActive++;
+          }
+          if (st == 'denied' || m['notificationsEnabled'] == false) {
+            explicitDenied++;
+          }
         }
+        final noToken = docs.length - tokenActive;
 
-        final docs = snapshot.data!.docs;
-
-        if (docs.isEmpty) {
-          return const Center(child: Text("Henüz bildirim gönderilmedi."));
-        }
-
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          physics: const BouncingScrollPhysics(),
-          itemCount: docs.length,
-          itemBuilder: (context, index) {
-            final doc = docs[index];
-            final data = doc.data() as Map<String, dynamic>;
-
-            final title = (data['title'] ?? '').toString();
-            final body = (data['body'] ?? '').toString();
-            final type = (data['type'] ?? 'Duyuru').toString();
-            final linkUrl = (data['linkUrl'] ?? '').toString();
-            final targetType = (data['targetType'] ?? 'none').toString();
-            final targetLabel = (data['targetLabel'] ?? '').toString();
-            final pushStatus = (data['pushStatus'] ?? '').toString();
-            final isActive = data['isActive'] == true;
-            final pollOptions = data['pollOptions'] as List? ?? [];
-
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.black.withOpacity(0.05)),
+        return Container(
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: adminColor.withOpacity(0.15)),
+          ),
+          child: Row(
+            children: [
+              _statPill(
+                label: 'Toplam Üye',
+                value: '${docs.length}',
+                color: adminColor,
+                icon: CupertinoIcons.person_3_fill,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      _miniBadge(type, adminColor),
-                      _miniBadge(
-                        isActive ? "Aktif" : "Pasif",
-                        isActive ? Colors.green : Colors.orange,
-                      ),
-                      if (pushStatus.isNotEmpty)
-                        _miniBadge(
-                          pushStatus,
-                          pushStatus == 'sent' ? Colors.green : Colors.blueGrey,
-                        ),
-                      if (linkUrl.isNotEmpty)
-                        _miniBadge("Dış Link", Colors.purple),
-                      if (targetType != 'none' && targetType != 'url')
-                        _miniBadge(
-                          targetLabel.isNotEmpty
-                              ? targetLabel
-                              : (_targetLabels[targetType] ?? targetType),
-                          Colors.deepPurple,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    body,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.black54),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _showReadUsers(doc.id),
-                          icon: const Icon(CupertinoIcons.eye),
-                          label: const Text("Okuyanlar"),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (type == 'Anket')
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () =>
-                                _showPollResults(doc.id, pollOptions),
-                            icon: const Icon(Icons.poll_outlined),
-                            label: const Text("Sonuçlar"),
-                          ),
-                        ),
-                      const SizedBox(width: 8),
-                      CupertinoButton(
-                        padding: EdgeInsets.zero,
-                        child: const Icon(CupertinoIcons.ellipsis_vertical),
-                        onPressed: () => _showNotificationActions(
-                          doc.id,
-                          isActive,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+              const SizedBox(width: 8),
+              _statPill(
+                label: 'Bildirimi Açık',
+                value: '$tokenActive',
+                color: const Color(0xFF10B981),
+                icon: CupertinoIcons.bell_fill,
               ),
-            );
-          },
+              const SizedBox(width: 8),
+              _statPill(
+                label: 'İzni Kapalı / Yok',
+                value: '$noToken${explicitDenied > 0 ? " ($explicitDenied red)" : ""}',
+                color: const Color(0xFFF59E0B),
+                icon: CupertinoIcons.bell_slash_fill,
+              ),
+            ],
+          ),
         );
       },
     );
+  }
+
+  Widget _statPill({
+    required String label,
+    required String value,
+    required Color color,
+    required IconData icon,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 13, color: color),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 13,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Colors.black54,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Kişiye özel gönderilen bildirimlerin (notifications koleksiyonu) kim tarafından okunup okunmadığını gösterir
+  Widget _buildPersonalNotificationsAudit() {
+    return _PersonalNotificationsAuditView(adminColor: adminColor);
   }
 
   Widget _buildTargetSelector() {
@@ -1549,6 +1793,900 @@ class _TargetPickerSheetState extends State<_TargetPickerSheet> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Kim Okudu / Kim Okumadı Detaylı Yönetici Paneli Çekmecesi
+// ─────────────────────────────────────────────────────────────────────────────
+class _NotificationAudienceSheet extends StatefulWidget {
+  final String notificationId;
+  final String notificationTitle;
+  final Color adminColor;
+
+  const _NotificationAudienceSheet({
+    required this.notificationId,
+    required this.notificationTitle,
+    required this.adminColor,
+  });
+
+  @override
+  State<_NotificationAudienceSheet> createState() =>
+      _NotificationAudienceSheetState();
+}
+
+class _NotificationAudienceSheetState
+    extends State<_NotificationAudienceSheet> {
+  String _search = '';
+  int _selectedTab = 0; // 0: Okuyanlar, 1: Okumayanlar
+  bool _onlyNotifDisabledInUnread = false;
+
+  String _resolveCustomerName(Map<String, dynamic> d) {
+    for (final k in ['fullName', 'fullname', 'name', 'businessName', 'storeName']) {
+      final v = (d[k] ?? '').toString().trim();
+      if (v.isNotEmpty) return v;
+    }
+    final email = (d['email'] ?? '').toString().trim();
+    if (email.isNotEmpty) return email;
+    return 'İsimsiz Üye';
+  }
+
+  String _resolveCustomerContact(Map<String, dynamic> d) {
+    final phone = (d['phone'] ?? d['phoneNumber'] ?? '').toString().trim();
+    final email = (d['email'] ?? '').toString().trim();
+    if (phone.isNotEmpty && email.isNotEmpty) return '$phone • $email';
+    if (phone.isNotEmpty) return phone;
+    if (email.isNotEmpty) return email;
+    return '';
+  }
+
+  Future<void> _remindSingleUser(String uid, String userName) async {
+    try {
+      await UserNotificationService.instance.sendNotificationToUser(
+        targetUid: uid,
+        title: widget.notificationTitle.isNotEmpty
+            ? '🔔 Hatırlatma: ${widget.notificationTitle}'
+            : '🔔 Okunmamış Önemli Bildiriminiz Var',
+        body:
+            'Pazarcık Portal üzerinden gönderilen duyuruyu henüz incelemediniz. Detaylar için dokunun.',
+        type: 'admin_reminder',
+        docId: widget.notificationId,
+        extraData: {
+          'notificationId': widget.notificationId,
+          'targetType': 'notifications',
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$userName kullanıcısına özel hatırlatma gönderildi.'),
+          backgroundColor: const Color(0xFF10B981),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Hatırlatma gönderilemedi: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        height: MediaQuery.of(context).size.height * 0.86,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        child: StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('app_notifications')
+              .doc(widget.notificationId)
+              .collection('reads')
+              .snapshots(),
+          builder: (context, readsSnap) {
+            return StreamBuilder<QuerySnapshot>(
+              stream:
+                  FirebaseFirestore.instance.collection('customers').snapshots(),
+              builder: (context, custSnap) {
+                if (!readsSnap.hasData || !custSnap.hasData) {
+                  return const Center(child: CupertinoActivityIndicator());
+                }
+
+                final readDocs = readsSnap.data!.docs;
+                final customerDocs = custSnap.data!.docs;
+
+                final Map<String, Map<String, dynamic>> customerMap = {
+                  for (final c in customerDocs)
+                    c.id: (c.data() as Map<String, dynamic>),
+                };
+
+                final Map<String, Map<String, dynamic>> readsByUid = {};
+                for (final r in readDocs) {
+                  final rd = r.data() as Map<String, dynamic>;
+                  final uid = (rd['uid'] ?? r.id).toString();
+                  readsByUid[uid] = rd;
+                }
+
+                // 1) OKUYANLAR LİSTESİ (En son okuyandan eskiye)
+                final List<Map<String, dynamic>> readEntries = [];
+                readsByUid.forEach((uid, rd) {
+                  final cData = customerMap[uid] ?? {};
+                  final nameFromRead = (rd['userName'] ?? '').toString().trim();
+                  final displayName = cData.isNotEmpty
+                      ? _resolveCustomerName(cData)
+                      : (nameFromRead.isNotEmpty ? nameFromRead : uid);
+                  final contact = cData.isNotEmpty
+                      ? _resolveCustomerContact(cData)
+                      : [
+                          (rd['userPhone'] ?? '').toString().trim(),
+                          (rd['userEmail'] ?? '').toString().trim()
+                        ].where((s) => s.isNotEmpty).join(' • ');
+
+                  readEntries.add({
+                    'uid': uid,
+                    'name': displayName,
+                    'contact': contact,
+                    'readAt': rd['readAt'] as Timestamp?,
+                    'source': (rd['source'] ?? 'inbox').toString(),
+                    'platform': (rd['platform'] ??
+                            cData['notifPlatform'] ??
+                            '')
+                        .toString(),
+                  });
+                });
+
+                readEntries.sort((a, b) {
+                  final t1 = a['readAt'] as Timestamp?;
+                  final t2 = b['readAt'] as Timestamp?;
+                  if (t1 == null && t2 == null) return 0;
+                  if (t1 == null) return 1;
+                  if (t2 == null) return -1;
+                  return t2.compareTo(t1);
+                });
+
+                // 2) OKUMAYANLAR LİSTESİ
+                final List<Map<String, dynamic>> unreadEntries = [];
+                for (final c in customerDocs) {
+                  if (readsByUid.containsKey(c.id)) continue;
+                  final cData = c.data() as Map<String, dynamic>;
+                  final fcmToken =
+                      (cData['fcmToken'] ?? '').toString().trim();
+                  final permStatus =
+                      (cData['notifPermissionStatus'] ?? '').toString();
+                  final hasActivePush =
+                      fcmToken.length > 20 && permStatus != 'denied';
+
+                  unreadEntries.add({
+                    'uid': c.id,
+                    'name': _resolveCustomerName(cData),
+                    'contact': _resolveCustomerContact(cData),
+                    'hasActivePush': hasActivePush,
+                    'permStatus': permStatus,
+                    'lastActive': cData['lastActive'] as Timestamp?,
+                  });
+                }
+
+                unreadEntries.sort((a, b) {
+                  final t1 = a['lastActive'] as Timestamp?;
+                  final t2 = b['lastActive'] as Timestamp?;
+                  if (t1 == null && t2 == null) {
+                    return (a['name'] as String)
+                        .compareTo(b['name'] as String);
+                  }
+                  if (t1 == null) return 1;
+                  if (t2 == null) return -1;
+                  return t2.compareTo(t1);
+                });
+
+                final filteredReads = readEntries.where((e) {
+                  if (_search.isEmpty) return true;
+                  final q = _search.toLowerCase();
+                  return (e['name'] as String).toLowerCase().contains(q) ||
+                      (e['contact'] as String).toLowerCase().contains(q) ||
+                      (e['uid'] as String).toLowerCase().contains(q);
+                }).toList();
+
+                final filteredUnreads = unreadEntries.where((e) {
+                  if (_onlyNotifDisabledInUnread &&
+                      (e['hasActivePush'] == true)) {
+                    return false;
+                  }
+                  if (_search.isEmpty) return true;
+                  final q = _search.toLowerCase();
+                  return (e['name'] as String).toLowerCase().contains(q) ||
+                      (e['contact'] as String).toLowerCase().contains(q) ||
+                      (e['uid'] as String).toLowerCase().contains(q);
+                }).toList();
+
+                return Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 44,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Colors.black12,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
+                      child: Column(
+                        children: [
+                          Text(
+                            widget.notificationTitle.isNotEmpty
+                                ? widget.notificationTitle
+                                : 'Bildirim Okunma Raporu',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          // Sekme Seçici: Okuyanlar vs Okumayanlar
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () =>
+                                        setState(() => _selectedTab = 0),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: _selectedTab == 0
+                                            ? Colors.white
+                                            : Colors.transparent,
+                                        borderRadius:
+                                            BorderRadius.circular(11),
+                                        boxShadow: _selectedTab == 0
+                                            ? [
+                                                BoxShadow(
+                                                  color: Colors.black
+                                                      .withOpacity(0.06),
+                                                  blurRadius: 6,
+                                                )
+                                              ]
+                                            : null,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          const Icon(
+                                            CupertinoIcons
+                                                .checkmark_circle_fill,
+                                            size: 16,
+                                            color: Color(0xFF10B981),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            'Okuyanlar (${readEntries.length})',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 12.5,
+                                              color: _selectedTab == 0
+                                                  ? const Color(0xFF059669)
+                                                  : Colors.black54,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () =>
+                                        setState(() => _selectedTab = 1),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: _selectedTab == 1
+                                            ? Colors.white
+                                            : Colors.transparent,
+                                        borderRadius:
+                                            BorderRadius.circular(11),
+                                        boxShadow: _selectedTab == 1
+                                            ? [
+                                                BoxShadow(
+                                                  color: Colors.black
+                                                      .withOpacity(0.06),
+                                                  blurRadius: 6,
+                                                )
+                                              ]
+                                            : null,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          const Icon(
+                                            CupertinoIcons.eye_slash_fill,
+                                            size: 16,
+                                            color: Color(0xFFEF4444),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            'Okumayanlar (${unreadEntries.length})',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              fontSize: 12.5,
+                                              color: _selectedTab == 1
+                                                  ? const Color(0xFFDC2626)
+                                                  : Colors.black54,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          CupertinoSearchTextField(
+                            placeholder: 'İsim, telefon veya e-posta ara...',
+                            onChanged: (v) => setState(() => _search = v.trim()),
+                          ),
+                          if (_selectedTab == 1) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                FilterChip(
+                                  selected: _onlyNotifDisabledInUnread,
+                                  label: const Text(
+                                    'Sadece Bildirimi Kapalı Olanlar',
+                                    style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                  selectedColor:
+                                      const Color(0xFFF59E0B).withOpacity(0.2),
+                                  onSelected: (v) => setState(
+                                      () => _onlyNotifDisabledInUnread = v),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: _selectedTab == 0
+                          ? _buildReadsList(filteredReads)
+                          : _buildUnreadsList(filteredUnreads),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReadsList(List<Map<String, dynamic>> list) {
+    if (list.isEmpty) {
+      return const Center(
+        child: Text(
+          'Henüz bu bildirimi okuyan kullanıcı bulunmuyor.',
+          style: TextStyle(color: Colors.black45, fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: list.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final item = list[index];
+        final ts = item['readAt'] as Timestamp?;
+        final timeStr = ts != null
+            ? DateFormat('dd MMM yyyy • HH:mm', 'tr_TR').format(ts.toDate())
+            : 'Az önce';
+        final source = (item['source'] ?? '').toString();
+        final sourceLabel = source == 'push_click'
+            ? '📲 Push Bildirime Tıkladı'
+            : (source == 'poll_vote'
+                ? '📊 Ankete Oy Verdi'
+                : '🔔 Bildirim Kutusunda Okudu');
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0FDF4),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFBBF7D0)),
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 19,
+                backgroundColor: const Color(0xFF10B981).withOpacity(0.15),
+                child: const Icon(
+                  CupertinoIcons.checkmark_seal_fill,
+                  color: Color(0xFF059669),
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item['name'] as String,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if ((item['contact'] as String).isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        item['contact'] as String,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Text(
+                      '$sourceLabel • $timeStr',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF059669),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildUnreadsList(List<Map<String, dynamic>> list) {
+    if (list.isEmpty) {
+      return const Center(
+        child: Text(
+          'Harika! Tüm üyeler okumuş veya filtreye uygun sonuç yok.',
+          style: TextStyle(color: Colors.black45, fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: list.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final item = list[index];
+        final hasPush = item['hasActivePush'] == true;
+        final uid = item['uid'] as String;
+        final name = item['name'] as String;
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFEF2F2),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFFECACA)),
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 19,
+                backgroundColor: const Color(0xFFEF4444).withOpacity(0.12),
+                child: const Icon(
+                  CupertinoIcons.clock_fill,
+                  color: Color(0xFFDC2626),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if ((item['contact'] as String).isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        item['contact'] as String,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          hasPush
+                              ? CupertinoIcons.bell_fill
+                              : CupertinoIcons.bell_slash_fill,
+                          size: 12,
+                          color: hasPush
+                              ? const Color(0xFF059669)
+                              : const Color(0xFFD97706),
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            hasPush
+                                ? 'Bildirim Açık (Henüz Tıklamadı)'
+                                : 'Bildirim İzni Kapalı / Token Yok',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: hasPush
+                                  ? const Color(0xFF059669)
+                                  : const Color(0xFFD97706),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _remindSingleUser(uid, name),
+                style: TextButton.styleFrom(
+                  backgroundColor: widget.adminColor,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                ),
+                icon: const Icon(CupertinoIcons.bell, size: 13),
+                label: const Text(
+                  'Hatırlat',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Kişisel Bildirimler (notifications koleksiyonu) Okundu / Okunmadı Takibi
+// ─────────────────────────────────────────────────────────────────────────────
+class _PersonalNotificationsAuditView extends StatefulWidget {
+  final Color adminColor;
+  const _PersonalNotificationsAuditView({required this.adminColor});
+
+  @override
+  State<_PersonalNotificationsAuditView> createState() =>
+      _PersonalNotificationsAuditViewState();
+}
+
+class _PersonalNotificationsAuditViewState
+    extends State<_PersonalNotificationsAuditView> {
+  String _filter = 'all'; // all, read, unread
+  String _search = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('customers').snapshots(),
+      builder: (context, custSnap) {
+        final Map<String, Map<String, dynamic>> customerMap = {
+          for (final d in (custSnap.data?.docs ?? []))
+            d.id: (d.data() as Map<String, dynamic>),
+        };
+
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('notifications')
+              .limit(120)
+              .snapshots(),
+          builder: (context, notifSnap) {
+            if (!notifSnap.hasData) {
+              return const Center(child: CupertinoActivityIndicator());
+            }
+
+            final rawDocs = List<QueryDocumentSnapshot>.from(notifSnap.data!.docs);
+            rawDocs.sort((a, b) {
+              final ad = a.data() as Map<String, dynamic>;
+              final bd = b.data() as Map<String, dynamic>;
+              final t1 = (ad['createdAt'] ?? ad['time']) as Timestamp?;
+              final t2 = (bd['createdAt'] ?? bd['time']) as Timestamp?;
+              if (t1 == null && t2 == null) return 0;
+              if (t1 == null) return 1;
+              if (t2 == null) return -1;
+              return t2.compareTo(t1);
+            });
+
+            int readTotal = 0;
+            int unreadTotal = 0;
+            for (final doc in rawDocs) {
+              final d = doc.data() as Map<String, dynamic>;
+              if (d['isRead'] == true) {
+                readTotal++;
+              } else {
+                unreadTotal++;
+              }
+            }
+
+            final filtered = rawDocs.where((doc) {
+              final d = doc.data() as Map<String, dynamic>;
+              final isRead = d['isRead'] == true;
+              if (_filter == 'read' && !isRead) return false;
+              if (_filter == 'unread' && isRead) return false;
+
+              if (_search.isNotEmpty) {
+                final q = _search.toLowerCase();
+                final toUid = (d['to'] ?? d['uid'] ?? '').toString();
+                final c = customerMap[toUid] ?? {};
+                final cName = (c['fullName'] ??
+                        c['fullname'] ??
+                        c['name'] ??
+                        c['email'] ??
+                        toUid)
+                    .toString()
+                    .toLowerCase();
+                final cPhone =
+                    (c['phone'] ?? c['phoneNumber'] ?? '').toString().toLowerCase();
+                final title = (d['title'] ?? '').toString().toLowerCase();
+                final body =
+                    (d['body'] ?? d['message'] ?? '').toString().toLowerCase();
+                return cName.contains(q) ||
+                    cPhone.contains(q) ||
+                    title.contains(q) ||
+                    body.contains(q);
+              }
+              return true;
+            }).toList();
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Column(
+                    children: [
+                      CupertinoSearchTextField(
+                        placeholder: 'Alıcı adı, telefon veya başlık ara...',
+                        onChanged: (v) => setState(() => _search = v.trim()),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _filterChip('all', 'Tümü (${rawDocs.length})',
+                              widget.adminColor),
+                          const SizedBox(width: 8),
+                          _filterChip('read', 'Okunan ($readTotal)',
+                              const Color(0xFF10B981)),
+                          const SizedBox(width: 8),
+                          _filterChip('unread', 'Okunmayan ($unreadTotal)',
+                              const Color(0xFFEF4444)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: filtered.isEmpty
+                      ? const Center(
+                          child: Text(
+                            'Kayıt bulunamadı.',
+                            style: TextStyle(color: Colors.black45),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final d =
+                                filtered[index].data() as Map<String, dynamic>;
+                            final isRead = d['isRead'] == true;
+                            final toUid =
+                                (d['to'] ?? d['uid'] ?? '').toString();
+                            final c = customerMap[toUid] ?? {};
+                            final recipientName = (c['fullName'] ??
+                                    c['fullname'] ??
+                                    c['name'] ??
+                                    c['email'] ??
+                                    (toUid.isNotEmpty
+                                        ? toUid
+                                        : 'Bilinmeyen Alıcı'))
+                                .toString();
+                            final recipientPhone =
+                                (c['phone'] ?? c['phoneNumber'] ?? '')
+                                    .toString();
+                            final title =
+                                (d['title'] ?? 'Bildirim').toString();
+                            final body =
+                                (d['body'] ?? d['message'] ?? '').toString();
+                            final createdTs =
+                                (d['createdAt'] ?? d['time']) as Timestamp?;
+                            final readTs = d['readAt'] as Timestamp?;
+
+                            return Container(
+                              padding: const EdgeInsets.all(13),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isRead
+                                      ? const Color(0xFFBBF7D0)
+                                      : const Color(0xFFFECACA),
+                                  width: 1.3,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: isRead
+                                              ? const Color(0xFFDCFCE7)
+                                              : const Color(0xFFFEE2E2),
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          isRead ? '✓ OKUNDU' : '⏳ OKUNMADI',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w900,
+                                            color: isRead
+                                                ? const Color(0xFF15803D)
+                                                : const Color(0xFFB91C1C),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          recipientPhone.isNotEmpty
+                                              ? '$recipientName ($recipientPhone)'
+                                              : recipientName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                      ),
+                                      if (createdTs != null)
+                                        Text(
+                                          DateFormat('dd MMM HH:mm', 'tr_TR')
+                                              .format(createdTs.toDate()),
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: Colors.black45,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  Text(
+                                    title,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  if (body.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      body,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.black54,
+                                      ),
+                                    ),
+                                  ],
+                                  if (isRead && readTs != null) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Okunma Zamanı: ${DateFormat('dd MMM yyyy HH:mm', 'tr_TR').format(readTs.toDate())}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF059669),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _filterChip(String key, String label, Color color) {
+    final selected = _filter == key;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _filter = key),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? color : Colors.white,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: selected ? color : Colors.black12,
+            ),
+          ),
+          child: Center(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: selected ? Colors.white : Colors.black87,
+              ),
+            ),
+          ),
         ),
       ),
     );

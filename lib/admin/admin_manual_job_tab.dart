@@ -134,7 +134,9 @@ class _AdminManualJobTabState extends State<AdminManualJobTab> {
 
       // İş ilanları bildirimini tetikle
       try {
-        await FirebaseFirestore.instance.collection('app_notifications').add({
+        final appNotifRef = await FirebaseFirestore.instance
+            .collection('app_notifications')
+            .add({
           'title': '💼 Yeni İş İlanı: $titleText',
           'body':
               '$companyText yeni bir personel arıyor. Başvurmak ve detayları görmek için dokunun.',
@@ -146,12 +148,14 @@ class _AdminManualJobTabState extends State<AdminManualJobTab> {
           'topic': 'is_ilanlari',
           'createdAt': FieldValue.serverTimestamp(),
           'isActive': true,
+          'pushStatus': 'queued',
+          'readCount': 0,
         });
 
         await FirebaseFirestore.instance
             .collection('notification_send_requests')
             .add({
-          'notificationId': newDocRef.id,
+          'notificationId': appNotifRef.id,
           'title': '💼 Yeni İş İlanı: $titleText',
           'body':
               '$companyText yeni bir personel arıyor. Detaylar ve başvuru için dokunun.',

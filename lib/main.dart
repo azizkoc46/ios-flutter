@@ -29,6 +29,7 @@ import 'package:pazarcik_portal/isilani/job_detail_page.dart';
 import 'firebase_options.dart';
 import 'onboarding/portal_welcome.dart';
 import 'package:pazarcik_portal/services/notification_service.dart';
+import 'package:pazarcik_portal/widgets/notification_permission_prompt.dart';
 import 'package:pazarcik_portal/services/prayer_time_service.dart';
 import 'package:pazarcik_portal/services/weather_service.dart';
 import 'package:pazarcik_portal/widgets/modern_app_splash_screen.dart';
@@ -130,30 +131,17 @@ void _startPostLaunchServices() {
       // ve SHA sertifika uyuşmazlığı durumlarında Firebase Phone Auth isteklerinin
       // sunucu tarafında "Error code: 39" ile topluca reddedilmesine yol açtığı için
       // doğrudan zorlanmamaktadır. Firebase kendi SafetyNet/reCAPTCHA fallback mekanizmasını kullanır.
-      /*
-      try {
-        if (kDebugMode) {
-          await FirebaseAppCheck.instance.activate(
-            androidProvider: AndroidProvider.debug,
-            appleProvider: AppleProvider.deviceCheck,
-          );
-        }
-      } catch (e) {
-        debugPrint('App Check başlatma hatası: $e');
-      }
-      */
-
       try {
         FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
       } catch (e) {
         debugPrint('FCM background handler hatası: $e');
       }
+    }
 
-      try {
-        await NotificationService().initialize(navigatorKey);
-      } catch (e) {
-        debugPrint("Bildirim servisi başlatma hatası: $e");
-      }
+    try {
+      await NotificationService().initialize(navigatorKey);
+    } catch (e) {
+      debugPrint("Bildirim servisi başlatma hatası: $e");
     }
   });
 }
@@ -1016,6 +1004,12 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
     _baslangicVerileriniYukle();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybeShowWebInstallPrompt();
+      // Girişte bildirim izni kapalıysa kullanıcıya tek dokunuşla açtır
+      Future.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) {
+          NotificationPermissionPromptSheet.maybeShowOnEntry(context);
+        }
+      });
     });
   }
 
@@ -1943,6 +1937,7 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
         children: [
           _buildHeaderBrandBar(isDark),
           const SizedBox(height: 12),
+          HomeNotificationPermissionBanner(isDark: isDark),
           _buildSearchBar(isDark),
           const SizedBox(height: 12),
           _buildQuotesCard(isDark),
@@ -2068,66 +2063,106 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
           .where('to', isEqualTo: user.uid)
           .where('isRead', isEqualTo: false)
           .snapshots(),
-      builder: (context, snapshot) {
-        final unreadCount = snapshot.hasData ? snapshot.data!.docs.length : 0;
+      builder: (context, personalSnap) {
+        final personalUnread =
+            personalSnap.hasData ? personalSnap.data!.docs.length : 0;
 
-        return Stack(
-          alignment: Alignment.center,
-          clipBehavior: Clip.none,
-          children: [
-            IconButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const BildirimKutusuAnaSayfa()),
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('app_notifications')
+              .where('isActive', isEqualTo: true)
+              .limit(20)
+              .snapshots(),
+          builder: (context, globalSnap) {
+            final globalDocs = globalSnap.data?.docs ?? [];
+            return FutureBuilder<int>(
+              future: _countUnreadGlobalNotifications(user.uid, globalDocs),
+              builder: (context, globalUnreadSnap) {
+                final unreadCount =
+                    personalUnread + (globalUnreadSnap.data ?? 0);
+
+                return Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    IconButton(
+                      onPressed: () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const BildirimKutusuAnaSayfa()),
+                        );
+                        if (mounted) setState(() {});
+                      },
+                      icon: const Icon(CupertinoIcons.bell_fill, size: 22),
+                      color: isDark ? Colors.white70 : const Color(0xFF334155),
+                    ),
+                    if (unreadCount > 0)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isDark
+                                  ? const Color(0xFF0B0F19)
+                                  : Colors.white,
+                              width: 1.5,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.red.withOpacity(0.4),
+                                blurRadius: 4,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 16,
+                            minHeight: 16,
+                          ),
+                          child: Center(
+                            child: Text(
+                              unreadCount > 99 ? '99+' : '$unreadCount',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                                height: 1,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 );
               },
-              icon: const Icon(CupertinoIcons.bell_fill, size: 22),
-              color: isDark ? Colors.white70 : const Color(0xFF334155),
-            ),
-            if (unreadCount > 0)
-              Positioned(
-                top: 6,
-                right: 6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEF4444),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isDark ? const Color(0xFF0B0F19) : Colors.white,
-                      width: 1.5,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.red.withOpacity(0.4),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  constraints: const BoxConstraints(
-                    minWidth: 16,
-                    minHeight: 16,
-                  ),
-                  child: Center(
-                    child: Text(
-                      unreadCount > 99 ? '99+' : '$unreadCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w900,
-                        height: 1,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+            );
+          },
         );
       },
     );
+  }
+
+  Future<int> _countUnreadGlobalNotifications(
+      String uid, List<QueryDocumentSnapshot> globalDocs) async {
+    if (globalDocs.isEmpty) return 0;
+    try {
+      int unread = 0;
+      await Future.wait(globalDocs.map((d) async {
+        try {
+          final r = await d.reference.collection('reads').doc(uid).get();
+          if (!r.exists) unread++;
+        } catch (_) {}
+      }));
+      return unread;
+    } catch (_) {
+      return 0;
+    }
   }
 
   Widget _buildSearchBar(bool isDark) {

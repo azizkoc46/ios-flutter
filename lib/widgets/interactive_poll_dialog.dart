@@ -158,6 +158,8 @@ class InteractivePollDialog extends StatelessWidget {
                                       return;
                                     }
 
+                                    final activeUser =
+                                        FirebaseAuth.instance.currentUser;
                                     // TEK SEFER OY KULLANMA: doc(currentUserId) olarak kaydedilir
                                     await FirebaseFirestore.instance
                                         .collection(collectionName)
@@ -166,9 +168,37 @@ class InteractivePollDialog extends StatelessWidget {
                                         .doc(currentUserId)
                                         .set({
                                       'uid': currentUserId,
+                                      'userId': currentUserId,
+                                      'userName': activeUser?.displayName ??
+                                          activeUser?.email ??
+                                          'Kullanıcı',
                                       'choice': opt,
                                       'date': FieldValue.serverTimestamp(),
                                     });
+                                    // Anket bildirimi ise aynı zamanda okundu kaydı da düş
+                                    if (collectionName == 'app_notifications' &&
+                                        activeUser != null &&
+                                        !activeUser.isAnonymous) {
+                                      try {
+                                        await FirebaseFirestore.instance
+                                            .collection('app_notifications')
+                                            .doc(pollId)
+                                            .collection('reads')
+                                            .doc(currentUserId)
+                                            .set({
+                                          'uid': currentUserId,
+                                          'userName': activeUser.displayName ??
+                                              activeUser.email ??
+                                              'Kullanıcı',
+                                          'userEmail': activeUser.email ?? '',
+                                          'userPhone':
+                                              activeUser.phoneNumber ?? '',
+                                          'readAt':
+                                              FieldValue.serverTimestamp(),
+                                          'source': 'poll_vote',
+                                        }, SetOptions(merge: true));
+                                      } catch (_) {}
+                                    }
                                   },
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 300),

@@ -210,15 +210,19 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // 2. Uygulama içi bildirim listesi
-      await FirebaseFirestore.instance.collection('app_notifications').add({
+      // 2. Kişisel uygulama içi bildirim listesi (Sadece bu kullanıcıya gider!)
+      await FirebaseFirestore.instance.collection('notifications').add({
+        'to': uid,
+        'from': 'admin',
         'uid': uid,
         'userId': uid,
         'title': title,
         'body': body,
+        'message': body,
         'type': 'phone_verification',
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
+        'time': FieldValue.serverTimestamp(),
       });
     } catch (_) {}
   }

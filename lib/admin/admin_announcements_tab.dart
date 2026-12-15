@@ -149,7 +149,8 @@ class _AdminAnnouncementsTabState extends State<AdminAnnouncementsTab> {
       final currentUid = FirebaseAuth.instance.currentUser?.uid ?? 'admin';
 
       // 1. App Notifications listesine ekle (Bildirim kutusu için)
-      await FirebaseFirestore.instance.collection('app_notifications').add({
+      final appNotifRef =
+          await FirebaseFirestore.instance.collection('app_notifications').add({
         'title': notificationTitle,
         'body': body,
         'type': category,
@@ -162,13 +163,14 @@ class _AdminAnnouncementsTabState extends State<AdminAnnouncementsTab> {
         'updatedAt': FieldValue.serverTimestamp(),
         'isActive': true,
         'pushStatus': 'queued',
+        'readCount': 0,
       });
 
       // 2. FCM Bildirim Gönderim Kuyruğuna ekle (Tüm kullanıcılara topic bildirimi)
       await FirebaseFirestore.instance
           .collection('notification_send_requests')
           .add({
-        'notificationId': docId,
+        'notificationId': appNotifRef.id,
         'title': notificationTitle,
         'body': body,
         'type': category,

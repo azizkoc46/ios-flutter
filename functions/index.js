@@ -97,10 +97,24 @@ async function sendToUserOrTopic(userId, topic, message) {
     try {
       sentId = await admin.messaging().send({...message, token});
     } catch (error) {
+      const errCode = error && error.code ? String(error.code) : "";
       logger.warn("Direct token delivery failed", {
         userId,
-        code: error && error.code,
+        code: errCode,
       });
+      if (errCode === "messaging/registration-token-not-registered" ||
+          errCode === "messaging/invalid-registration-token") {
+        for (const col of collections) {
+          try {
+            const s = await db.collection(col).doc(userId).get();
+            if (s.exists && String(s.get("fcmToken") || "").trim() === token) {
+              await db.collection(col).doc(userId).update({
+                fcmToken: admin.firestore.FieldValue.delete(),
+              });
+            }
+          } catch (_) {}
+        }
+      }
     }
   }
   if (sentId) return sentId;
@@ -413,7 +427,7 @@ exports.deleteMyAccount = onCall({timeoutSeconds: 300, memory: "1GiB", cors: tru
 });
 
 exports.sendTopicNotification = onDocumentCreated(
-    "notification_send_requests/{requestId}",
+    {document: "notification_send_requests/{requestId}", region: "europe-west1"},
     async (event) => {
       const snap = event.data;
       if (!snap) return;
@@ -453,8 +467,7 @@ exports.sendTopicNotification = onDocumentCreated(
           image: request.imageUrl || "",
         });
 
-        const message = {
-          topic,
+        const basePayload = {
           notification: {
             title: request.title || "Pazarcik Portal",
             body: request.body || "",
@@ -470,26 +483,112 @@ exports.sendTopicNotification = onDocumentCreated(
             },
           },
           apns: {
+            headers: {
+              "apns-priority": "10",
+            },
             payload: {
               aps: {
                 sound: "default",
                 badge: 1,
+                "mutable-content": 1,
               },
+            },
+          },
+          webpush: {
+            notification: {
+              title: request.title || "Pazarcik Portal",
+              body: request.body || "",
+              icon: "/icons/Icon-192.png",
+              ...(request.imageUrl ? {image: request.imageUrl} : {}),
             },
           },
         };
 
-        const response = await admin.messaging().send(message);
+        // 1) Topic abonelerine gonder (Android / iOS)
+        let topicMessageId = "";
+        try {
+          topicMessageId = await admin.messaging().send({
+            topic,
+            ...basePayload,
+          });
+        } catch (topicErr) {
+          logger.warn("Topic send warning", {topic, message: topicErr && topicErr.message});
+        }
+
+        // 2) Dogrudan fcmToken sahibi tum kayitli kullanicilara da multicast gonder
+        // (Web kullanicilari topic desteklemez, ayrica mobil topic aboneligi dusmus cihazlara kesin ulasir!)
+        let directTokenCount = 0;
+        let directSuccessCount = 0;
+        let directFailureCount = 0;
+        if (topic === "pazarcik_duyuru" || topic === "all_users") {
+          const tokenOwnerMap = new Map();
+          const customersSnap = await db.collection("customers").select("fcmToken", "notifPermissionStatus").get();
+          for (const cDoc of customersSnap.docs) {
+            const tk = String(cDoc.get("fcmToken") || "").trim();
+            if (tk && tk.length > 20 && !tokenOwnerMap.has(tk)) {
+              tokenOwnerMap.set(tk, cDoc.id);
+            }
+          }
+          const allTokens = Array.from(tokenOwnerMap.keys());
+          directTokenCount = allTokens.length;
+
+          const chunkSize = 500;
+          for (let i = 0; i < allTokens.length; i += chunkSize) {
+            const chunk = allTokens.slice(i, i + chunkSize);
+            try {
+              const multiResp = await admin.messaging().sendEachForMulticast({
+                tokens: chunk,
+                ...basePayload,
+              });
+              directSuccessCount += multiResp.successCount;
+              directFailureCount += multiResp.failureCount;
+
+              // Gecersiz / silinmis uygulama tokenlarini temizle
+              const staleUpdates = [];
+              multiResp.responses.forEach((r, idx) => {
+                if (!r.success && r.error) {
+                  const code = String(r.error.code || "");
+                  if (code === "messaging/registration-token-not-registered" ||
+                      code === "messaging/invalid-registration-token") {
+                    const ownerUid = tokenOwnerMap.get(chunk[idx]);
+                    if (ownerUid) {
+                      staleUpdates.push(
+                        db.collection("customers").doc(ownerUid).update({
+                          fcmToken: admin.firestore.FieldValue.delete(),
+                        }).catch(() => null),
+                      );
+                    }
+                  }
+                }
+              });
+              if (staleUpdates.length > 0) {
+                await Promise.all(staleUpdates);
+              }
+            } catch (multiErr) {
+              logger.warn("Multicast chunk error", {message: multiErr && multiErr.message});
+            }
+          }
+        }
+
+        if (!topicMessageId && directSuccessCount === 0 && directTokenCount > 0) {
+          throw new Error("Ne topic ne de dogrudan token uzerinden bildirim iletilebildi.");
+        }
 
         await snap.ref.set({
           status: "sent",
-          messageId: response,
+          messageId: topicMessageId || `multicast:${directSuccessCount}`,
+          directTokenCount,
+          directSuccessCount,
+          directFailureCount,
           sentAt: admin.firestore.FieldValue.serverTimestamp(),
         }, {merge: true});
 
         if (appNotificationRef) {
           await appNotificationRef.set({
             pushStatus: "sent",
+            directTokenCount,
+            directSuccessCount,
+            directFailureCount,
             sentAt: admin.firestore.FieldValue.serverTimestamp(),
           }, {merge: true});
         }
@@ -795,7 +894,7 @@ exports.sendSellerOrderNotification = onDocumentCreated(
 );
 
 exports.sendUserNotification = onDocumentCreated(
-    "user_notification_requests/{requestId}",
+    {document: "user_notification_requests/{requestId}", region: "europe-west1"},
     async (event) => {
       const snap = event.data;
       if (!snap) return;
@@ -1802,3 +1901,30 @@ exports.precheckPhoneForVerification = onCall({cors: true}, async (request) => {
     currentAccountPhone: me.phoneNumber || "",
   };
 });
+
+// Bildirim okundugunda app_notifications/{notificationId} uzerindeki readCount sayacini canli gunceller
+exports.syncAppNotificationReadCount = onDocumentWritten(
+    "app_notifications/{notificationId}/reads/{readerUid}",
+    async (event) => {
+      const notificationId = event.params.notificationId;
+      if (!notificationId) return;
+      try {
+        const countSnap = await db
+            .collection("app_notifications")
+            .doc(notificationId)
+            .collection("reads")
+            .count()
+            .get();
+        const readCount = (countSnap.data() && countSnap.data().count) || 0;
+        await db.collection("app_notifications").doc(notificationId).set({
+          readCount,
+          lastReadUpdateAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, {merge: true});
+      } catch (err) {
+        logger.warn("syncAppNotificationReadCount warning", {
+          notificationId,
+          message: err && err.message,
+        });
+      }
+    },
+);
