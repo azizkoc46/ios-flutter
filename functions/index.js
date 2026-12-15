@@ -228,8 +228,14 @@ exports.savePhoneAndProfile = onCall({cors: true}, async (request) => {
     throw new HttpsError("not-found", "Kullanıcı hesabı bulunamadı.");
   }
 
-  const verifiedAuthPhone = String(authUser.phoneNumber || "").trim();
-  const isActuallyPhoneVerified = verifiedAuthPhone.length >= 10;
+  let verifiedAuthPhone = String(authUser.phoneNumber || "").trim();
+  if (!verifiedAuthPhone && Array.isArray(authUser.providerData)) {
+    const phoneProv = authUser.providerData.find((p) => p && p.providerId === "phone" && p.phoneNumber);
+    if (phoneProv) {
+      verifiedAuthPhone = String(phoneProv.phoneNumber || "").trim();
+    }
+  }
+  const isActuallyPhoneVerified = verifiedAuthPhone.length >= 8;
 
   // 1) Firebase Auth displayName güncelle
   if (fullname) {

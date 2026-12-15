@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../auth/phone_otp_page.dart';
+import '../services/system_settings_service.dart';
 
 /// Sipariş öncesinde telefon doğrulama durumu.
 class VerifiedPhoneResult {
@@ -118,8 +119,8 @@ class OrderLegalService {
 
   /// Kullanıcının telefon numarasının SMS/Yönetici onaylı olup olmadığını denetler.
   static Future<VerifiedPhoneResult> checkPhoneVerification() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null || user.isAnonymous) {
+    final initialUser = FirebaseAuth.instance.currentUser;
+    if (initialUser == null || initialUser.isAnonymous) {
       return const VerifiedPhoneResult(
         isVerified: false,
         phoneNumber: '',
@@ -127,17 +128,34 @@ class OrderLegalService {
         email: '',
       );
     }
+    User activeUser = initialUser;
 
-    String authPhone = (user.phoneNumber ?? '').trim();
-    String fullName = (user.displayName ?? '').trim();
-    String email = (user.email ?? '').trim();
+    try {
+      await activeUser.reload();
+      activeUser = FirebaseAuth.instance.currentUser ?? activeUser;
+    } catch (_) {}
+
+    String authPhone = (activeUser.phoneNumber ?? '').trim();
+    if (authPhone.isEmpty) {
+      for (final p in activeUser.providerData) {
+        if (p.providerId == 'phone' && (p.phoneNumber ?? '').trim().isNotEmpty) {
+          authPhone = p.phoneNumber!.trim();
+          break;
+        }
+      }
+    }
+    final localPhone =
+        SystemSettingsService.instance.getLocallyVerifiedPhone(activeUser.uid) ??
+            '';
+    String fullName = (activeUser.displayName ?? '').trim();
+    String email = (activeUser.email ?? '').trim();
     bool docVerified = false;
     String docPhone = '';
 
     try {
       final doc = await FirebaseFirestore.instance
           .collection('customers')
-          .doc(user.uid)
+          .doc(activeUser.uid)
           .get();
       if (doc.exists && doc.data() != null) {
         final d = doc.data()!;
@@ -152,10 +170,13 @@ class OrderLegalService {
       }
     } catch (_) {}
 
-    final effectivePhone = authPhone.isNotEmpty ? authPhone : docPhone;
+    final effectivePhone = authPhone.isNotEmpty
+        ? authPhone
+        : (localPhone.isNotEmpty ? localPhone : docPhone);
     final cleanDigits = effectivePhone.replaceAll(RegExp(r'[^0-9]'), '');
     final verified =
-        (docVerified || authPhone.isNotEmpty) && cleanDigits.length >= 10;
+        (docVerified || authPhone.isNotEmpty || localPhone.isNotEmpty) &&
+            cleanDigits.length >= 10;
 
     return VerifiedPhoneResult(
       isVerified: verified,

@@ -1,6 +1,7 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +25,8 @@ class SecurityGateWrapper extends StatefulWidget {
 class _SecurityGateWrapperState extends State<SecurityGateWrapper> {
   final SystemSettingsService _settings = SystemSettingsService.instance;
   StreamSubscription<User?>? _authSubscription;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _customerDocSub;
+  String? _watchedUid;
   bool _phoneVerified = true;
   bool _isChecking = true;
   // OTP tamamlandıktan sonra Firestore yazma işlemine zaman tanımak için
@@ -34,21 +37,66 @@ class _SecurityGateWrapperState extends State<SecurityGateWrapper> {
   void initState() {
     super.initState();
     _settings.addListener(_onSettingsOrAuthChanged);
-    _authSubscription = FirebaseAuth.instance.authStateChanges().listen((_) {
-      // linkWithCredential sonrası auth event gelir ama Firestore henüz
-      // yazılmamış olabilir → 1.5 saniye debounce uygula.
+    _authSubscription = FirebaseAuth.instance.userChanges().listen((user) {
+      _attachCustomerDocWatcher(user);
+      // Eğer kullanıcının phoneNumber alanı veya phone provider'ı artık doluysa anında kilidi aç!
+      if (user != null &&
+          !user.isAnonymous &&
+          ((user.phoneNumber != null && user.phoneNumber!.trim().isNotEmpty) ||
+              user.providerData.any((p) => p.providerId == 'phone'))) {
+        _settings.markPhoneVerifiedLocally(user.uid, user.phoneNumber);
+        if (mounted && (!_phoneVerified || _isChecking)) {
+          setState(() {
+            _phoneVerified = true;
+            _isChecking = false;
+          });
+        }
+        return;
+      }
       _debounceTimer?.cancel();
-      _debounceTimer = Timer(const Duration(milliseconds: 1500), () {
+      _debounceTimer = Timer(const Duration(milliseconds: 900), () {
         _checkStatus();
       });
     });
+    _attachCustomerDocWatcher(FirebaseAuth.instance.currentUser);
     _checkStatus();
+  }
+
+  void _attachCustomerDocWatcher(User? user) {
+    if (user == null || user.isAnonymous) {
+      _customerDocSub?.cancel();
+      _customerDocSub = null;
+      _watchedUid = null;
+      return;
+    }
+    if (_watchedUid == user.uid && _customerDocSub != null) return;
+    _watchedUid = user.uid;
+    _customerDocSub?.cancel();
+    _customerDocSub = FirebaseFirestore.instance
+        .collection('customers')
+        .doc(user.uid)
+        .snapshots()
+        .listen((snap) {
+      if (!snap.exists) return;
+      final d = snap.data();
+      if (d?['phoneVerified'] == true || d?['isPhoneVerified'] == true) {
+        final ph = (d?['phone'] ?? d?['phoneNumber'] ?? '').toString();
+        _settings.markPhoneVerifiedLocally(user.uid, ph);
+        if (mounted && (!_phoneVerified || _isChecking)) {
+          setState(() {
+            _phoneVerified = true;
+            _isChecking = false;
+          });
+        }
+      }
+    }, onError: (_) {});
   }
 
   @override
   void dispose() {
     _settings.removeListener(_onSettingsOrAuthChanged);
     _authSubscription?.cancel();
+    _customerDocSub?.cancel();
     _debounceTimer?.cancel();
     super.dispose();
   }

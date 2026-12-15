@@ -194,7 +194,11 @@ class _AuthState extends State<Auth> with SingleTickerProviderStateMixin {
         if (!verified && mounted) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
-                builder: (_) => const PhoneOtpPage(verifyOnly: true)),
+              builder: (_) => const PhoneOtpPage(
+                verifyOnly: true,
+                navigateHomeOnSuccess: true,
+              ),
+            ),
           );
           return;
         }
@@ -324,7 +328,11 @@ class _AuthState extends State<Auth> with SingleTickerProviderStateMixin {
           if (SystemSettingsService.instance.requirePhoneVerification) {
             Navigator.of(context).pushReplacement(
               MaterialPageRoute(
-                  builder: (_) => const PhoneOtpPage(verifyOnly: true)),
+                builder: (_) => const PhoneOtpPage(
+                  verifyOnly: true,
+                  navigateHomeOnSuccess: true,
+                ),
+              ),
             );
           } else {
             Navigator.of(context).pushReplacement(

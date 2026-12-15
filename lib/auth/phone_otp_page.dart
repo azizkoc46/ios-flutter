@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
+import 'package:pazarcik_portal/main.dart';
+import 'package:pazarcik_portal/services/system_settings_service.dart';
 
 class CountryItem {
   final String name;
@@ -95,9 +97,17 @@ const List<CountryItem> kSupportedCountries = [
 ///   - [verifyOnly] = true  → Mevcut kullanıcının telefonunu doğrula
 ///                            (Firestore'a phoneVerified: true yazar)
 ///   - [verifyOnly] = false → Telefon numarasıyla giriş yap / kayıt ol
+///   - [navigateHomeOnSuccess] = true → Kayıt/Giriş ekranından pushReplacement ile
+///                            açıldığında, doğrulama bittiğinde pop yapmak yerine
+///                            doğrudan ana sayfaya (PortalHome) yönlendirir!
 class PhoneOtpPage extends StatefulWidget {
   final bool verifyOnly;
-  const PhoneOtpPage({Key? key, this.verifyOnly = true}) : super(key: key);
+  final bool navigateHomeOnSuccess;
+  const PhoneOtpPage({
+    Key? key,
+    this.verifyOnly = true,
+    this.navigateHomeOnSuccess = false,
+  }) : super(key: key);
 
   @override
   State<PhoneOtpPage> createState() => _PhoneOtpPageState();
@@ -442,10 +452,11 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
   Future<void> _saveVerifiedProfileDirectly(
       String phone, String cleanName) async {
     _smsFallbackTimer?.cancel();
-    User? currentUser = FirebaseAuth.instance.currentUser;
-    if (currentUser == null) {
+    final initialUser = FirebaseAuth.instance.currentUser;
+    if (initialUser == null) {
       throw Exception('Oturum açık değil.');
     }
+    User currentUser = initialUser;
 
     if (cleanName.isNotEmpty) {
       try {
@@ -507,30 +518,61 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
     }
 
     if (!saved) {
+      for (int attempt = 0; attempt < 2 && !saved; attempt++) {
+        try {
+          if (attempt > 0) {
+            await Future.delayed(const Duration(milliseconds: 900));
+            try {
+              await currentUser.reload();
+              currentUser = FirebaseAuth.instance.currentUser ?? currentUser;
+            } catch (_) {}
+          }
+          final token = await currentUser.getIdToken(true);
+          final url = Uri.parse(
+              'https://us-central1-pazarcik-portal-7faf2.cloudfunctions.net/savePhoneAndProfile');
+          final resp = await http
+              .post(
+                url,
+                headers: {
+                  'Content-Type': 'application/json',
+                  if (token != null) 'Authorization': 'Bearer $token',
+                },
+                body: jsonEncode({
+                  'data': {
+                    'phone': phone,
+                    'fullname': cleanName,
+                  }
+                }),
+              )
+              .timeout(const Duration(seconds: 15));
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            final decoded = jsonDecode(resp.body);
+            final res = decoded is Map ? decoded['result'] : null;
+            if (res is Map && res['phoneVerified'] == true) {
+              saved = true;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    // Son güvenlik katmanı: token kesin tazelendikten sonra hala yazılmadıysa doğrudan bir kez daha dene
+    if (!saved) {
       try {
-        final token = await currentUser.getIdToken();
-        final url = Uri.parse(
-            'https://us-central1-pazarcik-portal-7faf2.cloudfunctions.net/savePhoneAndProfile');
-        final resp = await http
-            .post(
-              url,
-              headers: {
-                'Content-Type': 'application/json',
-                if (token != null) 'Authorization': 'Bearer $token',
-              },
-              body: jsonEncode({
-                'data': {
-                  'phone': phone,
-                  'fullname': cleanName,
-                }
-              }),
-            )
-            .timeout(const Duration(seconds: 15));
-        if (resp.statusCode >= 200 && resp.statusCode < 300) {
-          saved = true;
-        }
+        await currentUser.reload();
+        currentUser = FirebaseAuth.instance.currentUser ?? currentUser;
+        await currentUser.getIdToken(true);
+        await FirebaseFirestore.instance
+            .collection('customers')
+            .doc(currentUser.uid)
+            .set(updateData, SetOptions(merge: true));
+        saved = true;
       } catch (_) {}
     }
+
+    // Oturum belleğine anında doğrulanmış işareti düş (SecurityGateWrapper kesinlikle tekrar sormaz!)
+    SystemSettingsService.instance
+        .markPhoneVerifiedLocally(currentUser.uid, phone);
 
     if (!mounted) return;
     setState(() {
@@ -607,6 +649,8 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
                   }, SetOptions(merge: true));
                 } catch (_) {}
               }
+              SystemSettingsService.instance
+                  .markPhoneVerifiedLocally(currentUser.uid, phone);
               if (!mounted) return;
               setState(() {
                 _sending = false;
@@ -740,12 +784,16 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         forceResendingToken: (!kIsWeb && isResend) ? _resendToken : null,
         timeout: const Duration(seconds: 90),
 
-        // ── 1. Otomatik doğrulama (Android) ───────────────────────────────
+        // 1. Otomatik doğrulama (Android SIM Anında Eşleşme)
         verificationCompleted: (PhoneAuthCredential credential) async {
-          if (completedOrFailed || !mounted) return;
+          if (!mounted) return;
+          // ÖNEMLİ: Android'de önce codeSent tetiklenip 1-2 sn sonra SIM üzerinden
+          // verificationCompleted gelebiliyor! Eskiden `if (completedOrFailed) return;`
+          // yüzünden otomatik SIM onayı yutuluyordu veya yarım kalıyordu.
           completedOrFailed = true;
           _smsFallbackTimer?.cancel();
           setState(() {
+            _sending = false;
             _verifying = true;
             _errorMsg = null;
           });
@@ -773,7 +821,7 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
         // ── 3. Kod gönderildi (75 sn sonrasında gelse bile kabul edilir!) ──
         codeSent: (String verificationId, int? resendToken) {
-          if (!mounted) return;
+          if (!mounted || _verifying) return;
           completedOrFailed = true;
           _smsFallbackTimer?.cancel();
           setState(() {
@@ -875,28 +923,51 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
 
   Future<void> _applyCredential(PhoneAuthCredential credential) async {
     try {
-      final currentUser = FirebaseAuth.instance.currentUser;
+      final initialUser = FirebaseAuth.instance.currentUser;
 
-      if (widget.verifyOnly && currentUser != null && !currentUser.isAnonymous) {
+      if (widget.verifyOnly && initialUser != null && !initialUser.isAnonymous) {
+        User currentUser = initialUser;
         // ── Mevcut hesaba telefon bağla / güncelle ──────────────────────
         final phone = _toE164(_phoneCtrl.text.trim());
         final cleanName = _nameCtrl.text.trim();
 
+        UserCredential? linkedCred;
         try {
-          await currentUser.linkWithCredential(credential);
+          linkedCred = await currentUser.linkWithCredential(credential);
         } on FirebaseAuthException catch (e) {
           if (e.code == 'provider-already-linked') {
             await currentUser.updatePhoneNumber(credential);
+          } else if (e.code == 'credential-already-in-use') {
+            // Eğer numara zaten kendi hesabına bağlıysa doğrudan devam et
+            await currentUser.reload();
+            currentUser = FirebaseAuth.instance.currentUser ?? currentUser;
+            if (currentUser.phoneNumber != phone) {
+              rethrow;
+            }
           } else {
             rethrow;
           }
         }
 
-        // Firestore kurallarının yeni phone_number claim'ini görmesi için token'ı tazele
-        try {
-          await currentUser.reload();
-          await currentUser.getIdToken(true);
-        } catch (_) {}
+        currentUser =
+            linkedCred?.user ?? FirebaseAuth.instance.currentUser ?? currentUser;
+
+        // iOS & Android SIM otomatik eşleşmesinde phone_number claim'inin JWT'ye
+        // işlenmesi birkaç yüz milisaniye sürebilir; claim gelene kadar yenile.
+        for (int i = 0; i < 3; i++) {
+          try {
+            await currentUser.reload();
+            currentUser = FirebaseAuth.instance.currentUser ?? currentUser;
+            final tokenRes = await currentUser.getIdTokenResult(true);
+            final claimPhone =
+                (tokenRes.claims?['phone_number'] ?? '').toString().trim();
+            if (claimPhone.isNotEmpty ||
+                (currentUser.phoneNumber ?? '').trim().isNotEmpty) {
+              break;
+            }
+          } catch (_) {}
+          await Future.delayed(const Duration(milliseconds: 450));
+        }
 
         await _saveVerifiedProfileDirectly(phone, cleanName);
       } else {
@@ -906,6 +977,11 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         final user = result.user;
         if (user == null) throw Exception('Kullanıcı alınamadı.');
 
+        try {
+          await user.reload();
+          await user.getIdToken(true);
+        } catch (_) {}
+
         final cleanName = _nameCtrl.text.trim();
         final displayName = cleanName.isNotEmpty ? cleanName : 'Pazarcık Üyesi';
         if (cleanName.isNotEmpty) {
@@ -913,6 +989,10 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
             await user.updateDisplayName(cleanName);
           } catch (_) {}
         }
+
+        final resolvedPhone = (user.phoneNumber ?? '').trim().isNotEmpty
+            ? user.phoneNumber!.trim()
+            : _toE164(_phoneCtrl.text.trim());
 
         // Yeni kullanıcıysa Firestore kaydı oluştur
         final doc = await FirebaseFirestore.instance
@@ -927,9 +1007,11 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
             'fullname': displayName,
             'fullName': displayName,
             'name': displayName,
-            'phone': user.phoneNumber ?? '',
-            'phoneNumber': user.phoneNumber ?? '',
+            'phone': resolvedPhone,
+            'phoneNumber': resolvedPhone,
             'phoneVerified': true,
+            'isPhoneVerified': true,
+            'phoneVerifiedAt': FieldValue.serverTimestamp(),
             'role': 'customer',
             'isApproved': false,
             'auth-type': 'phone',
@@ -938,9 +1020,10 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         } else {
           // Mevcut kullanıcıyı güncelle
           final existingUpdate = <String, dynamic>{
-            'phone': user.phoneNumber ?? '',
-            'phoneNumber': user.phoneNumber ?? '',
+            'phone': resolvedPhone,
+            'phoneNumber': resolvedPhone,
             'phoneVerified': true,
+            'isPhoneVerified': true,
             'phoneVerifiedAt': FieldValue.serverTimestamp(),
           };
           if (cleanName.isNotEmpty) {
@@ -954,8 +1037,15 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
               .set(existingUpdate, SetOptions(merge: true));
         }
 
+        SystemSettingsService.instance
+            .markPhoneVerifiedLocally(user.uid, resolvedPhone);
+
         if (!mounted) return;
-        Navigator.of(context).pop(true); // caller handles navigation
+        setState(() {
+          _sending = false;
+          _verifying = false;
+        });
+        _exitAfterVerificationSuccess();
       }
     } on FirebaseAuthException catch (e) {
       await _logSmsFailureDiagnostic(
@@ -1043,10 +1133,25 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
     return 'İşlem tamamlanamadı${rawMsg.isNotEmpty ? ": $rawMsg" : ""}. Lütfen tekrar deneyin veya yöneticiye bildirin.$techSuffix';
   }
 
+  void _exitAfterVerificationSuccess() {
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (!widget.navigateHomeOnSuccess && nav.canPop()) {
+      nav.pop(true);
+    } else {
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const PortalHome()),
+        (route) => false,
+      );
+    }
+  }
+
   void _showSuccess(String msg) {
+    if (!mounted) return;
     showCupertinoDialog(
       context: context,
-      builder: (_) => CupertinoAlertDialog(
+      barrierDismissible: false,
+      builder: (dialogCtx) => CupertinoAlertDialog(
         title: const Text('Başarılı ✅'),
         content: Text(msg),
         actions: [
@@ -1054,8 +1159,8 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
             isDefaultAction: true,
             child: const Text('Tamam'),
             onPressed: () {
-              Navigator.pop(context); // dialog
-              Navigator.pop(context, true); // sayfadan çık
+              Navigator.of(dialogCtx).pop(); // sadece dialogu kapat
+              _exitAfterVerificationSuccess(); // güvenle ana ekrana veya çağıran sayfaya dön!
             },
           ),
         ],
@@ -1213,7 +1318,17 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         elevation: 0,
         leading: CupertinoNavigationBarBackButton(
           color: _accentColor,
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            final nav = Navigator.of(context);
+            if (!widget.navigateHomeOnSuccess && nav.canPop()) {
+              nav.pop();
+            } else {
+              nav.pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const PortalHome()),
+                (route) => false,
+              );
+            }
+          },
         ),
         title: Text(
           _codeSent ? 'Kodu Girin' : 'Telefon Doğrulama',
