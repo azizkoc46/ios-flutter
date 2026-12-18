@@ -21,6 +21,8 @@
   },
   "hosting": {
     "public": "build/web",
+    "cleanUrls": true,
+    "trailingSlash": false,
     "ignore": [
       "firebase.json",
       "**/.*",
@@ -28,6 +30,34 @@
       "**/node_modules/**"
     ],
     "rewrites": [
+      {
+        "source": "/gizlilik-ve-cerezler",
+        "destination": "/gizlilik-ve-cerezler.html"
+      },
+      {
+        "source": "/gizlilik-politikasi",
+        "destination": "/gizlilik-ve-cerezler.html"
+      },
+      {
+        "source": "/gizlilik",
+        "destination": "/gizlilik-ve-cerezler.html"
+      },
+      {
+        "source": "/privacy",
+        "destination": "/gizlilik-ve-cerezler.html"
+      },
+      {
+        "source": "/privacy-policy",
+        "destination": "/gizlilik-ve-cerezler.html"
+      },
+      {
+        "source": "/hesap-silme",
+        "destination": "/hesap-silme.html"
+      },
+      {
+        "source": "/delete-account",
+        "destination": "/hesap-silme.html"
+      },
       {
         "source": "**",
         "destination": "/index.html"
