@@ -152,13 +152,20 @@ service cloud.firestore {
     function safeSelfPendingApplicationUpdate(userId) {
       return signedIn() &&
         request.auth.uid == userId &&
-        request.resource.data.role in [
-          'vendor_pending',
-          'seller_pending',
-          'satici_pending',
-          'emlakci_pending',
-          'kurumsal_satici_pending'
-        ] &&
+        (
+          request.resource.data.get('role', '') in [
+            'vendor_pending',
+            'seller_pending',
+            'satici_pending',
+            'emlakci_pending',
+            'kurumsal_satici_pending',
+            'market_pending'
+          ] ||
+          (request.resource.data.get('marketStatus', '') == 'pending' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'marketStatus', 'marketApplicationStoreName', 'updatedAt'
+           ]))
+        ) &&
         request.resource.data.get('isApproved', false) != true &&
         request.resource.data.get('isAdmin', false) != true &&
         request.resource.data.get('admin', false) != true &&
@@ -311,7 +318,10 @@ service cloud.firestore {
       allow create: if signedIn();
     }
     match /admin_notifications_log/{document=**} {
-      allow read, write: if isAdmin();
+      allow read, update, delete: if isAdmin();
+      // Eski yüklü mobil sürümlerdeki başvuru ekranlarının takılmaması için yalnızca okunmamış bildirim eklenmesine izin verilir
+      allow create: if isAdmin() || (signedIn() &&
+        request.resource.data.get('seen', false) == false);
     }
     match /admin_tokens/{document=**} { allow read, write: if isAdmin(); }
     match /announcements/{docId} {

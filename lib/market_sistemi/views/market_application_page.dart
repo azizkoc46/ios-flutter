@@ -177,21 +177,10 @@ Esnaf, gelen siparişleri sıraya göre zamanında hazırlamayı, stok bilgisini
         }, SetOptions(merge: true));
       } catch (_) {}
 
-      await FirebaseFirestore.instance
-          .collection('admin_notifications_log')
-          .add({
-        'title': '🛒 Yeni Online Market Başvurusu: $storeName',
-        'body':
-            '$phone • $address — Yönetim Merkezi > Bekleyenler sekmesinden onaylayabilirsiniz.',
-        'type': 'business_apply',
-        'docId': docRef.id,
-        'seen': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
+      // Yönetici zil & push bildirimi sendAdminNotification Cloud Function üzerinden güvenle yazılır
       await AdminNotificationService.instance.notifyAdmin(
-        title: '🛒 Yeni Market Başvurusu (Onay Bekliyor)',
-        body: '$storeName ($phone) online market açmak için başvurdu.',
+        title: '🛒 Yeni Online Market Başvurusu: $storeName',
+        body: '$phone • $address — Yönetim Merkezi > Bekleyenler sekmesinden onaylayabilirsiniz.',
         type: AdminNotifType.businessApply,
         docId: docRef.id,
       );
