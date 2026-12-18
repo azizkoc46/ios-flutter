@@ -18,9 +18,10 @@ class SahibindenMagicBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     const Color sahibindenYellow = Color(0xFFFFE800);
     const Color sahibindenDark = Color(0xFF1C1C1E); // iOS Koyu Gri/Siyah
+    final double bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Container(
-      height: 90,
+      height: 90 + bottomInset,
       decoration: const BoxDecoration(
         color: Colors.transparent,
       ),
@@ -33,7 +34,7 @@ class SahibindenMagicBottomBar extends StatelessWidget {
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
               child: Container(
-                height: 80,
+                height: 80 + bottomInset,
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.8),
@@ -46,7 +47,7 @@ class SahibindenMagicBottomBar extends StatelessWidget {
 
           // --- Butonlar Dizilimi ---
           Padding(
-            padding: const EdgeInsets.only(bottom: 15),
+            padding: EdgeInsets.only(bottom: 15 + bottomInset),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [

@@ -1754,12 +1754,15 @@ class _BusinessDetailPageState extends State<BusinessDetailPage> {
 
   // --- MODERN YORUM VE DEĞERLENDİRME ÇUBUĞU ---
   Widget _buildModernCommentBar(Color surfaceColor, bool isDark) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom > 0
+        ? 0.0
+        : MediaQuery.viewPaddingOf(context).bottom;
     return Container(
       padding: EdgeInsets.only(
         left: 16,
         right: 16,
         top: 10,
-        bottom: MediaQuery.of(context).padding.bottom + 10,
+        bottom: bottomInset + 10,
       ),
       decoration: BoxDecoration(
         color: surfaceColor,

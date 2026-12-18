@@ -83,6 +83,7 @@ class _MarketHomeScreenState extends State<MarketHomeScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _MarketMyOrdersSheet(uid: uid),
     );
@@ -1700,8 +1701,10 @@ class _MarketMyOrdersSheet extends StatelessWidget {
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      child: Column(
-        children: [
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
           Center(
             child: Container(
               margin: const EdgeInsets.only(top: 10, bottom: 10),
@@ -1866,6 +1869,7 @@ class _MarketMyOrdersSheet extends StatelessWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }

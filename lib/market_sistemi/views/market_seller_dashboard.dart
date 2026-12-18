@@ -279,16 +279,19 @@ class _SellerOrdersTabState extends State<_SellerOrdersTab> {
 
     showModalBottomSheet(
       context: context,
+      useSafeArea: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Text(
               '🛵 Kuryeye Teslim Et / Yola Çıkar',
               style: GoogleFonts.inter(
@@ -359,6 +362,7 @@ class _SellerOrdersTabState extends State<_SellerOrdersTab> {
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -968,6 +972,7 @@ class _SellerProductsTabState extends State<_SellerProductsTab> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _MarketProductEditorSheet(
         marketId: widget.marketId,
@@ -1801,8 +1806,10 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
           color: Colors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
-        child: Column(
-          children: [
+        child: SafeArea(
+          top: false,
+          child: Column(
+            children: [
             Center(
               child: Container(
                 margin: const EdgeInsets.only(top: 10, bottom: 8),
@@ -2353,6 +2360,7 @@ class _MarketProductEditorSheetState extends State<_MarketProductEditorSheet> {
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -2620,6 +2628,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Padding(
         padding:
@@ -2629,11 +2638,14 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
               Text('Tüm Mahallelere Toplu Kural Uygula',
                   style: GoogleFonts.inter(
                       fontWeight: FontWeight.w900, fontSize: 16.5)),
@@ -2700,6 +2712,8 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
                 ),
               ),
             ],
+              ),
+            ),
           ),
         ),
       ),
@@ -2717,6 +2731,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setMState) {
@@ -2729,8 +2744,10 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
               color: Color(0xFFF2F2F7),
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            child: Column(
-              children: [
+            child: SafeArea(
+              top: false,
+              child: Column(
+                children: [
                 Container(
                   padding: const EdgeInsets.fromLTRB(18, 14, 12, 12),
                   decoration: const BoxDecoration(
@@ -2856,6 +2873,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
                   ),
                 ),
               ],
+              ),
             ),
           );
         },
@@ -2875,6 +2893,7 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setMState) => Padding(
@@ -2885,11 +2904,14 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
               color: Colors.white,
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                 Row(
                   children: [
                     Expanded(
@@ -2989,6 +3011,8 @@ class _SellerSettingsTabState extends State<_SellerSettingsTab> {
                   ],
                 ),
               ],
+                ),
+              ),
             ),
           ),
         ),

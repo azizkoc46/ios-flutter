@@ -35,6 +35,7 @@ class MarketReviewSheet extends StatefulWidget {
     return showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => MarketReviewSheet(
         orderId: orderId,
@@ -246,8 +247,11 @@ class _MarketReviewSheetState extends State<MarketReviewSheet> {
           color: Colors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: _checking
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: _checking
             ? const SizedBox(
                 height: 180,
                 child: Center(child: CupertinoActivityIndicator()),
@@ -467,6 +471,8 @@ class _MarketReviewSheetState extends State<MarketReviewSheet> {
                       ],
                     ),
                   ),
+          ),
+        ),
       ),
     );
   }
@@ -531,6 +537,7 @@ class MarketReviewsListSheet extends StatelessWidget {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => MarketReviewsListSheet(
         marketId: marketId,
@@ -586,8 +593,10 @@ class MarketReviewsListSheet extends StatelessWidget {
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      child: Column(
-        children: [
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
           Center(
             child: Container(
               margin: const EdgeInsets.only(top: 10, bottom: 8),
@@ -769,6 +778,7 @@ class MarketReviewsListSheet extends StatelessWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }

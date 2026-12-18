@@ -115,6 +115,7 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _AiMarketAssistantSheet(
         store: widget.store,
@@ -146,6 +147,7 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, _) {
@@ -154,131 +156,152 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
           final cat = findMarketCategory(p.categoryId);
 
           return Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.86,
+            ),
             decoration: const BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
             ),
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade300,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Center(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: Container(
-                      height: 170,
-                      width: 170,
-                      color: const Color(0xFFF8FAFC),
-                      child: p.imageUrl.isNotEmpty
-                          ? Image.network(p.imageUrl,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => Center(
-                                    child: Text(cat?.emoji ?? '🛒',
-                                        style: const TextStyle(fontSize: 60)),
-                                  ))
-                          : Center(
-                              child: Text(cat?.emoji ?? '🛒',
-                                  style: const TextStyle(fontSize: 60)),
-                            ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (cat != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
                         decoration: BoxDecoration(
-                          color: cat.color.withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${cat.emoji} ${cat.name}${p.subCategory.isNotEmpty ? " • ${p.subCategory}" : ""}',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              color: cat.color),
-                        ),
-                      ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: p.isInStock
-                            ? Colors.green.shade50
-                            : Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        !p.isInStock
-                            ? 'Tükendi'
-                            : (p.unlimitedStock
-                                ? 'Stokta Var'
-                                : 'Stok: ${p.stockCount}'),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: p.isInStock
-                              ? Colors.green.shade700
-                              : Colors.red.shade700,
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  p.name,
-                  style: GoogleFonts.inter(
-                      fontSize: 18, fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${p.brand.isNotEmpty ? "${p.brand} • " : ""}${p.formattedUnit}${p.barcode.isNotEmpty ? " • Barkod: ${p.barcode}" : ""}',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-                if (p.description.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    p.description,
-                    style: const TextStyle(
-                        fontSize: 13, color: Colors.black87, height: 1.4),
-                  ),
-                ],
-                if (p.isAlcohol) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade50,
-                      borderRadius: BorderRadius.circular(10),
+                    const SizedBox(height: 14),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Center(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(18),
+                                child: Container(
+                                  height: 170,
+                                  width: 170,
+                                  color: const Color(0xFFF8FAFC),
+                                  child: p.imageUrl.isNotEmpty
+                                      ? Image.network(p.imageUrl,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, __, ___) => Center(
+                                                child: Text(cat?.emoji ?? '🛒',
+                                                    style: const TextStyle(
+                                                        fontSize: 60)),
+                                              ))
+                                      : Center(
+                                          child: Text(cat?.emoji ?? '🛒',
+                                              style: const TextStyle(
+                                                  fontSize: 60)),
+                                        ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                if (cat != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: cat.color.withOpacity(0.12),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      '${cat.emoji} ${cat.name}${p.subCategory.isNotEmpty ? " • ${p.subCategory}" : ""}',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: cat.color),
+                                    ),
+                                  ),
+                                const Spacer(),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: p.isInStock
+                                        ? Colors.green.shade50
+                                        : Colors.red.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    !p.isInStock
+                                        ? 'Tükendi'
+                                        : (p.unlimitedStock
+                                            ? 'Stokta Var'
+                                            : 'Stok: ${p.stockCount}'),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: p.isInStock
+                                          ? Colors.green.shade700
+                                          : Colors.red.shade700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              p.name,
+                              style: GoogleFonts.inter(
+                                  fontSize: 18, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${p.brand.isNotEmpty ? "${p.brand} • " : ""}${p.formattedUnit}${p.barcode.isNotEmpty ? " • Barkod: ${p.barcode}" : ""}',
+                              style: const TextStyle(
+                                  fontSize: 12, color: Colors.black54),
+                            ),
+                            if (p.description.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                p.description,
+                                style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.black87,
+                                    height: 1.4),
+                              ),
+                            ],
+                            if (p.isAlcohol) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade50,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  '🔞 Bu ürün 18 yaş ve üzeri müşteriler için geçerlidir. Teslimatta kimlik kontrolü yapılabilir.',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.red),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                    child: const Text(
-                      '🔞 Bu ürün 18 yaş ve üzeri müşteriler için geçerlidir. Teslimatta kimlik kontrolü yapılabilir.',
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.red),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Row(
+                    const SizedBox(height: 16),
+                    Row(
                   children: [
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,6 +381,8 @@ class _MarketStoreScreenState extends State<MarketStoreScreen> {
                   ],
                 ),
               ],
+            ),
+              ),
             ),
           );
         },
@@ -1201,10 +1226,13 @@ class _AiMarketAssistantSheetState extends State<_AiMarketAssistantSheet> {
           color: Colors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
         ),
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
             Center(
               child: Container(
                 width: 44,
@@ -1417,6 +1445,8 @@ class _AiMarketAssistantSheetState extends State<_AiMarketAssistantSheet> {
               ),
             ],
           ],
+        ),
+          ),
         ),
       ),
     );

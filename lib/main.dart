@@ -1732,6 +1732,7 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final categories = [
@@ -1770,8 +1771,10 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
             children: [
               Container(
                 width: 40,
@@ -1858,6 +1861,7 @@ class _PazarcikAnaEkranState extends State<PazarcikAnaEkran> {
                 ),
               ),
             ],
+            ),
           ),
         );
       },

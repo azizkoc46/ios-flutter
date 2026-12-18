@@ -372,60 +372,63 @@ class _PublicDetailPageState extends State<PublicDetailPage> {
 
   Widget _buildCommentBar() {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       decoration: BoxDecoration(
           color: Colors.white,
           border: Border(top: BorderSide(color: Colors.grey.shade200))),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_replyToName != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(children: [
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_replyToName != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  Expanded(
+                    child: Text("Yanıtlanıyor: $_replyToName",
+                        style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      _replyToId = null;
+                      _replyToName = null;
+                    }),
+                    child: const Icon(Icons.close, size: 16, color: Colors.grey),
+                  )
+                ]),
+              ),
+            Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                    5,
+                    (i) => GestureDetector(
+                        onTap: () => setState(() => _userRating = i + 1.0),
+                        child: Icon(
+                            i < _userRating ? Icons.star : Icons.star_border,
+                            color: Colors.amber,
+                            size: 30)))),
+            const SizedBox(height: 10),
+            Row(
+              children: [
                 Expanded(
-                  child: Text("Yanıtlanıyor: $_replyToName",
-                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
-                ),
-                GestureDetector(
-                  onTap: () => setState(() {
-                    _replyToId = null;
-                    _replyToName = null;
-                  }),
-                  child: const Icon(Icons.close, size: 16, color: Colors.grey),
-                )
-              ]),
+                    child: CupertinoTextField(
+                        controller: _commentController,
+                        placeholder: "Görüşünüzü yazın...",
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                            color: Colors.grey.shade100,
+                            borderRadius: BorderRadius.circular(12)))),
+                const SizedBox(width: 10),
+                CupertinoButton(
+                    padding: EdgeInsets.zero,
+                    onPressed: _sendComment,
+                    child: Icon(CupertinoIcons.arrow_up_circle_fill,
+                        color: publicRed, size: 40)),
+              ],
             ),
-          Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(
-                  5,
-                  (i) => GestureDetector(
-                      onTap: () => setState(() => _userRating = i + 1.0),
-                      child: Icon(
-                          i < _userRating ? Icons.star : Icons.star_border,
-                          color: Colors.amber,
-                          size: 30)))),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                  child: CupertinoTextField(
-                      controller: _commentController,
-                      placeholder: "Görüşünüzü yazın...",
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                          color: Colors.grey.shade100,
-                          borderRadius: BorderRadius.circular(12)))),
-              const SizedBox(width: 10),
-              CupertinoButton(
-                  padding: EdgeInsets.zero,
-                  onPressed: _sendComment,
-                  child: Icon(CupertinoIcons.arrow_up_circle_fill,
-                      color: publicRed, size: 40)),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

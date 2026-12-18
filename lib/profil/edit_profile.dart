@@ -2061,12 +2061,7 @@ class _EditProfileState extends State<EditProfile>
   // ─────────────────────────────────────────────────────────────
   Widget _buildModernBottomBar({required bool isDark}) {
     return Container(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 14,
-        bottom: MediaQuery.of(context).padding.bottom + 14,
-      ),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF14151A) : Colors.white,
         border: Border(
@@ -2084,44 +2079,47 @@ class _EditProfileState extends State<EditProfile>
           )
         ],
       ),
-      child: SizedBox(
-        width: double.infinity,
-        height: 54,
-        child: ElevatedButton(
-          onPressed: isLoading ? null : _saveDetails,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: primaryBlue,
-            disabledBackgroundColor: primaryBlue.withValues(alpha: 0.4),
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          width: double.infinity,
+          height: 54,
+          child: ElevatedButton(
+            onPressed: isLoading ? null : _saveDetails,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: primaryBlue,
+              disabledBackgroundColor: primaryBlue.withValues(alpha: 0.4),
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
-          ),
-          child: isLoading
-              ? const SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    color: Colors.white,
-                    strokeWidth: 2.5,
-                  ),
-                )
-              : const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.check_rounded, color: Colors.white, size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      "Değişiklikleri Kaydet",
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: -0.2,
-                        color: Colors.white,
-                      ),
+            child: isLoading
+                ? const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
                     ),
-                  ],
-                ),
+                  )
+                : const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.check_rounded, color: Colors.white, size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        "Değişiklikleri Kaydet",
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: -0.2,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ),
     );

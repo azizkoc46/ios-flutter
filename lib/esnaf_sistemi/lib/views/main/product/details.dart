@@ -898,7 +898,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   Widget _buildBottomBar(double total, VoidCallback onAdd, bool storeOpen) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 15, 20, 40),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
       decoration: BoxDecoration(color: Colors.white, boxShadow: [
         BoxShadow(
             // ignore: deprecated_member_use
@@ -906,43 +906,46 @@ class _DetailsScreenState extends State<DetailsScreen> {
             blurRadius: 10,
             offset: const Offset(0, -5))
       ]),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text("Toplam Tutar",
-                  style: TextStyle(
-                      color: Colors.grey,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold)),
-              Text("₺${total.toStringAsFixed(2)}",
-                  style: GoogleFonts.inter(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      color: trendyolOrange)),
-            ],
-          ),
-          SizedBox(
-            height: 55,
-            width: 170,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: trendyolOrange,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                  elevation: 0),
-              onPressed: storeOpen ? onAdd : null,
-              icon: const Icon(CupertinoIcons.cart_badge_plus,
-                  color: Colors.white),
-              label: Text(storeOpen ? "SEPETE EKLE" : "RESTORAN KAPALI",
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.w900)),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text("Toplam Tutar",
+                    style: TextStyle(
+                        color: Colors.grey,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold)),
+                Text("₺${total.toStringAsFixed(2)}",
+                    style: GoogleFonts.inter(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: trendyolOrange)),
+              ],
             ),
-          )
-        ],
+            SizedBox(
+              height: 55,
+              width: 170,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: trendyolOrange,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                    elevation: 0),
+                onPressed: storeOpen ? onAdd : null,
+                icon: const Icon(CupertinoIcons.cart_badge_plus,
+                    color: Colors.white),
+                label: Text(storeOpen ? "SEPETE EKLE" : "RESTORAN KAPALI",
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w900)),
+              ),
+            )
+          ],
+        ),
       ),
     );
   }

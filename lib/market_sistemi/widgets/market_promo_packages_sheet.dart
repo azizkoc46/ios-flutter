@@ -90,6 +90,7 @@ class MarketPromoPackagesSheet extends StatefulWidget {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => MarketPromoPackagesSheet(
         marketId: marketId,
@@ -222,9 +223,11 @@ class _MarketPromoPackagesSheetState extends State<MarketPromoPackagesSheet> {
         color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           Center(
             child: Container(
               margin: const EdgeInsets.only(top: 10, bottom: 8),
@@ -495,6 +498,7 @@ class _MarketPromoPackagesSheetState extends State<MarketPromoPackagesSheet> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
