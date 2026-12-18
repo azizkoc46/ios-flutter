@@ -88,6 +88,14 @@ class _SecurityGateWrapperState extends State<SecurityGateWrapper> {
             _isChecking = false;
           });
         }
+      } else if (d?['phoneVerificationPending'] == true) {
+        _settings.markPhoneVerificationPendingLocally(user.uid);
+        if (mounted && (!_phoneVerified || _isChecking)) {
+          setState(() {
+            _phoneVerified = true;
+            _isChecking = false;
+          });
+        }
       }
     }, onError: (_) {});
   }
@@ -112,12 +120,12 @@ class _SecurityGateWrapperState extends State<SecurityGateWrapper> {
         user != null &&
         !user.isAnonymous) {
       // Kontrol sırasında loading göster (tekrar doğrulama ekranına
-      // düşmeyi önler).
+      // düşmeyi önler). Yöneticiye bildirip onay bekleyenler de uygulamayı kullanabilir!
       if (mounted) setState(() => _isChecking = true);
-      final verified = await _settings.isUserPhoneVerified(user);
+      final hasAccess = await _settings.hasPhoneOrPendingAccess(user);
       if (mounted) {
         setState(() {
-          _phoneVerified = verified;
+          _phoneVerified = hasAccess;
           _isChecking = false;
         });
       }

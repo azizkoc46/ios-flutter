@@ -102,6 +102,7 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
           {
             'phoneVerified': true,
             'isPhoneVerified': true,
+            'phoneVerificationPending': false,
             'phone': phone,
             'phoneNumber': phone,
             'phoneVerifiedAt': FieldValue.serverTimestamp(),
@@ -152,6 +153,7 @@ class _AdminPhoneVerificationTabState extends State<AdminPhoneVerificationTab>
           {
             'phoneVerified': false,
             'isPhoneVerified': false,
+            'phoneVerificationPending': false,
             'phoneVerificationRejectedAt': FieldValue.serverTimestamp(),
             'phoneVerificationNote': note,
           },

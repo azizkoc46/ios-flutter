@@ -9,12 +9,14 @@ import '../services/system_settings_service.dart';
 /// Sipariş öncesinde telefon doğrulama durumu.
 class VerifiedPhoneResult {
   final bool isVerified;
+  final bool isPendingApproval;
   final String phoneNumber;
   final String fullName;
   final String email;
 
   const VerifiedPhoneResult({
     required this.isVerified,
+    this.isPendingApproval = false,
     required this.phoneNumber,
     required this.fullName,
     required this.email,
@@ -150,6 +152,7 @@ class OrderLegalService {
     String fullName = (activeUser.displayName ?? '').trim();
     String email = (activeUser.email ?? '').trim();
     bool docVerified = false;
+    bool docPending = false;
     String docPhone = '';
 
     try {
@@ -161,6 +164,7 @@ class OrderLegalService {
         final d = doc.data()!;
         docVerified =
             d['phoneVerified'] == true || d['isPhoneVerified'] == true;
+        docPending = d['phoneVerificationPending'] == true;
         docPhone = (d['phone'] ?? d['phoneNumber'] ?? '').toString().trim();
         final dn =
             (d['fullname'] ?? d['fullName'] ?? d['name'] ?? '').toString().trim();
@@ -180,6 +184,7 @@ class OrderLegalService {
 
     return VerifiedPhoneResult(
       isVerified: verified,
+      isPendingApproval: !verified && docPending,
       phoneNumber: effectivePhone,
       fullName: fullName.isNotEmpty ? fullName : 'Pazarcık Portal Kullanıcısı',
       email: email,
@@ -222,30 +227,49 @@ class OrderLegalService {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Güvenli alışveriş, esnaf haklarının korunması ve sahte siparişlerin önlenmesi amacıyla yalnızca SMS ile doğrulanmış telefon numarasına sahip üyeler sipariş verebilir.',
-              style: TextStyle(fontSize: 13.5, height: 1.45),
+            Text(
+              status.isPendingApproval
+                  ? 'Telefon doğrulama talebiniz şu an yönetici onayı bekliyor. Yöneticimiz numaranızı onayladığı an sipariş verebilirsiniz (diğer tüm bölümleri kullanmaya devam edebilirsiniz).'
+                  : 'Güvenli alışveriş, esnaf haklarının korunması ve sahte siparişlerin önlenmesi amacıyla yalnızca SMS/Yönetici onaylı telefon numarasına sahip üyeler sipariş verebilir.',
+              style: const TextStyle(fontSize: 13.5, height: 1.45),
             ),
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
+                color: status.isPendingApproval
+                    ? const Color(0xFFEFF6FF)
+                    : const Color(0xFFFFFBEB),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFFDE68A)),
+                border: Border.all(
+                  color: status.isPendingApproval
+                      ? const Color(0xFFBFDBFE)
+                      : const Color(0xFFFDE68A),
+                ),
               ),
-              child: const Row(
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.verified_user_rounded,
-                      color: Color(0xFFD97706), size: 18),
-                  SizedBox(width: 8),
+                  Icon(
+                    status.isPendingApproval
+                        ? Icons.hourglass_top_rounded
+                        : Icons.verified_user_rounded,
+                    color: status.isPendingApproval
+                        ? const Color(0xFF2563EB)
+                        : const Color(0xFFD97706),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Numaranızı 1 dakikada doğruladıktan sonra sepetiniz kaybolmadan siparişinizi tamamlayabilirsiniz.',
+                      status.isPendingApproval
+                          ? 'Onayınız tamamlandığında bildirim alacaksınız. İsterseniz başka bir numarayla SMS doğrulamayı tekrar deneyebilirsiniz.'
+                          : 'Numaranızı 1 dakikada doğruladıktan sonra sepetiniz kaybolmadan siparişinizi tamamlayabilirsiniz.',
                       style: TextStyle(
                           fontSize: 12,
-                          color: Color(0xFF92400E),
+                          color: status.isPendingApproval
+                              ? const Color(0xFF1E3A8A)
+                              : const Color(0xFF92400E),
                           fontWeight: FontWeight.w600),
                     ),
                   ),

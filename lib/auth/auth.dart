@@ -189,9 +189,9 @@ class _AuthState extends State<Auth> with SingleTickerProviderStateMixin {
 
     if (mounted) {
       if (SystemSettingsService.instance.requirePhoneVerification) {
-        final verified =
-            await SystemSettingsService.instance.isUserPhoneVerified(user);
-        if (!verified && mounted) {
+        final canEnter =
+            await SystemSettingsService.instance.hasPhoneOrPendingAccess(user);
+        if (!canEnter && mounted) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (_) => const PhoneOtpPage(

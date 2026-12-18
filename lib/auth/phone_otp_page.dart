@@ -1253,6 +1253,32 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
         'submittedAt': FieldValue.serverTimestamp(),
       });
 
+      // Kullanıcıyı "onay bekliyor" olarak işaretle: uygulamayı gezebilir ama yönetici onaylayana kadar sipariş veremez!
+      if (uid.isNotEmpty) {
+        try {
+          final customerPatch = <String, dynamic>{
+            'phoneVerificationPending': true,
+            if (formattedPhone.isNotEmpty)
+              'phoneVerificationPendingPhone': formattedPhone,
+            'phoneVerificationRequestedAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          };
+          if (cleanName.isNotEmpty) {
+            customerPatch['fullname'] = cleanName;
+            customerPatch['fullName'] = cleanName;
+            customerPatch['name'] = cleanName;
+          }
+          await FirebaseFirestore.instance
+              .collection('customers')
+              .doc(uid)
+              .set(customerPatch, SetOptions(merge: true));
+        } catch (ce) {
+          debugPrint('Müşteri bekleyen onay işaretleme uyarısı: $ce');
+        }
+        SystemSettingsService.instance
+            .markPhoneVerificationPendingLocally(uid, formattedPhone);
+      }
+
       // NOT: `admin_notifications_log` kaydı `sendAdminNotification` Cloud Function tarafından
       // Admin SDK ile güvenle yazılır (istemciden doğrudan yazma yetki hatası kaldırıldı).
       try {
@@ -1267,12 +1293,13 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
       if (!mounted) return;
       await showCupertinoDialog(
         context: context,
+        barrierDismissible: false,
         builder: (ctx) => CupertinoAlertDialog(
-          title: const Text('Sorun Yöneticiye Bildirildi 📨'),
+          title: const Text('Talebiniz İletildi 📨'),
           content: Text(
             'Sayın ${cleanName.isNotEmpty ? cleanName : "Kullanıcımız"},\n\n'
-            'Talebiniz sistem yöneticisine iletildi. Yöneticimiz en kısa sürede telefon numaranızı kontrol edip hesabınızı manuel olarak onaylayabilir.\n\n'
-            'Dilerseniz WhatsApp destek hattımızdan da hemen mesaj atabilirsiniz.',
+            'Doğrulama talebiniz yönetici onayına gönderildi.\n\n'
+            '✅ Onayınız beklenirken uygulamayı hemen kullanmaya başlayabilirsiniz! Yöneticimiz numaranızı onayladığında sipariş verme dahil tüm özellikler otomatik açılacaktır.',
           ),
           actions: [
             CupertinoDialogAction(
@@ -1288,12 +1315,16 @@ class _PhoneOtpPageState extends State<PhoneOtpPage>
                 if (await canLaunchUrl(url)) {
                   await launchUrl(url, mode: LaunchMode.externalApplication);
                 }
+                _exitAfterVerificationSuccess();
               },
             ),
             CupertinoDialogAction(
               isDefaultAction: true,
-              child: const Text('Tamam'),
-              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Uygulamayı Kullan'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _exitAfterVerificationSuccess();
+              },
             ),
           ],
         ),

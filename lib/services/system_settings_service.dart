@@ -14,10 +14,10 @@ class SystemSettingsService extends ChangeNotifier {
   bool _initialized = false;
   StreamSubscription<DocumentSnapshot>? _subscription;
 
-  // Oturum içinde doğrulaması tamamlanan kullanıcıları anında belleğe kaydeder.
-  // Böylece Firestore gecikmesi veya token yenilenme gecikmesi yüzünden kullanıcı
-  // ASLA tekrar telefon doğrulama ekranına düşmez!
+  // Oturum içinde doğrulaması tamamlanan veya yönetici onayına bildirim gönderen kullanıcılar
+  // bellekte anında tutulur; böylece kapıda kalmazlar.
   final Set<String> _sessionVerifiedUids = <String>{};
+  final Set<String> _sessionPendingUids = <String>{};
   final Map<String, String> _sessionVerifiedPhones = <String, String>{};
 
   bool get requirePhoneVerification => _requirePhoneVerification;
@@ -28,9 +28,18 @@ class SystemSettingsService extends ChangeNotifier {
   void markPhoneVerifiedLocally(String uid, [String? phone]) {
     if (uid.trim().isEmpty) return;
     _sessionVerifiedUids.add(uid.trim());
+    _sessionPendingUids.remove(uid.trim());
     if (phone != null && phone.trim().isNotEmpty) {
       _sessionVerifiedPhones[uid.trim()] = phone.trim();
     }
+    notifyListeners();
+  }
+
+  /// Kullanıcı "Yöneticiye Bildir" gönderdiğinde giriş kapısını (SecurityGateWrapper) açar;
+  /// ancak gerçek telefon onayı (`isUserPhoneVerified`) yönetici onaylayana kadar false kalır (sipariş veremez).
+  void markPhoneVerificationPendingLocally(String uid, [String? phone]) {
+    if (uid.trim().isEmpty) return;
+    _sessionPendingUids.add(uid.trim());
     notifyListeners();
   }
 
@@ -134,6 +143,44 @@ class SystemSettingsService extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Telefon doğrulama durumu kontrol hatası: $e');
+    }
+
+    return false;
+  }
+
+  /// Uygulama giriş kilidi (`SecurityGateWrapper` / `Auth`) için:
+  /// Kullanıcının telefonu gerçekten doğrulanmışSA VEYA yöneticiye onay talebi bildirmişse (`phoneVerificationPending`)
+  /// uygulamayı gezip kullanabilmesi için true döner. (Sipariş verme yine `isUserPhoneVerified` ister!)
+  Future<bool> hasPhoneOrPendingAccess([User? user]) async {
+    final verified = await isUserPhoneVerified(user);
+    if (verified) return true;
+
+    final targetUser = user ?? FirebaseAuth.instance.currentUser;
+    if (targetUser == null || targetUser.isAnonymous) return false;
+    final uid = targetUser.uid;
+
+    if (_sessionPendingUids.contains(uid)) return true;
+
+    try {
+      final custDoc =
+          await FirebaseFirestore.instance.collection('customers').doc(uid).get();
+      if (custDoc.exists && custDoc.data()?['phoneVerificationPending'] == true) {
+        _sessionPendingUids.add(uid);
+        return true;
+      }
+
+      final pendingReq = await FirebaseFirestore.instance
+          .collection('phone_verification_requests')
+          .where('uid', isEqualTo: uid)
+          .where('status', isEqualTo: 'pending')
+          .limit(1)
+          .get();
+      if (pendingReq.docs.isNotEmpty) {
+        _sessionPendingUids.add(uid);
+        return true;
+      }
+    } catch (e) {
+      debugPrint('Bekleyen telefon talebi kontrol hatası: $e');
     }
 
     return false;
